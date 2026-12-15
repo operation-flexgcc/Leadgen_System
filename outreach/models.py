@@ -16,7 +16,7 @@ class Profile(models.Model):
         INTERN = "intern", "Sales intern"
         INSIDE_SALES = "inside_sales", "Inside sales"
         LINKEDIN_OUTREACH = "linkedin_outreach", "LinkedIn outreach"
-        ACCOUNT_EXECUTIVE = "account_executive", "Client account executive"
+        ACCOUNT_EXECUTIVE = "account_executive", "Account Executive"
         MANAGER = "manager", "Manager"
         SYSTEM_ADMIN = "system_admin", "System admin"
         AI_USER = "ai_user", "AI user"
@@ -96,7 +96,7 @@ class FounderCAEAssignment(models.Model):
             not self.executive.is_active
             or not self.executive.profile.has_role(Profile.Role.ACCOUNT_EXECUTIVE)
         ):
-            raise ValidationError({"executive": "Choose an active client account executive."})
+            raise ValidationError({"executive": "Choose an active Account Executive."})
 
 
 class CompanyIdentity(models.Model):

@@ -35,7 +35,12 @@ def can_view_crm(user):
 
 
 def can_edit_lead(user, lead):
-    return is_manager(user) or (is_account_executive(user) and lead.assigned_to_id == user.pk and lead.approval_status == "approved")
+    return is_manager(user) or (can_update_status(user, lead) and lead.approval_status == "approved")
+
+
+def can_update_status(user, lead):
+    # Pending approval permits status changes only, never reassignment or approval.
+    return is_manager(user) or (is_account_executive(user) and lead.assigned_to_id == user.pk)
 
 
 def can_submit_lead(user):

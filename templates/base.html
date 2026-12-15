@@ -9,6 +9,7 @@
     <link rel="icon" type="image/png" href="{% static 'images/flexgcc-favicon.png' %}">
     <link rel="apple-touch-icon" href="{% static 'images/flexgcc-favicon.png' %}">
     <link rel="stylesheet" href="{% static 'css/app.css' %}">
+    <script defer src="{% static 'js/date-inputs.js' %}"></script>
 </head>
 <body>
     {% if user.is_authenticated %}
@@ -23,7 +24,7 @@
             </a>
             {% if current_user_has_active_role %}<nav class="primary-nav" aria-label="Primary navigation">
                 {% if not current_user_is_executive and not current_user_is_submitter %}<a href="{% url 'dashboard' %}">Dashboard</a>{% endif %}
-                <a href="{% url 'crm_lead_list' %}">{% if current_user_can_view_crm %}Escalated leads{% else %}My handoffs{% endif %}</a>
+                <a href="{% url 'crm_lead_list' %}{% if request.resolver_match.url_name == 'crm_lead_detail' %}{% querystring activity_page=None %}{% endif %}">{% if current_user_can_view_crm %}Escalated leads{% else %}My handoffs{% endif %}</a>
                 {% if current_user_can_view_crm %}<a href="{% url 'crm_opportunity_list' %}">Sales pipeline</a>{% endif %}
                 {% if current_user_is_submitter %}<a href="{% url 'outreach_history' %}">Outreach history</a>{% endif %}
                 {% if current_user_can_view_users %}<a href="{% url 'user_list' %}" {% if request.resolver_match.url_name == 'user_list' %}aria-current="page"{% endif %}>Users</a>{% endif %}

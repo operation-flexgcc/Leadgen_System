@@ -17,14 +17,15 @@ New submissions and non-historical handoffs require manager approval unless
 entered using the Manager or System admin role. Multi-role users must choose
 the Manager role to exercise manager permissions. Existing/historical handoffs
 remain approved; no retrospective approval events or dates are invented.
-Managers approve from the lead detail page. Pending leads are visible but
-cannot be updated by a CAE or converted to opportunities. Approval is recorded
-with actor/time and optimistic version checks.
+Managers approve from the lead detail page. The assigned Account Executive
+can update the status of a pending lead and enter any required meeting details
+on that page. Approval is still required for executive follow-up, comments
+and conversion. The system records who approved the lead and when.
 
 ## Follow-up
 
 The outreach dashboard, lead queue and opportunity list can filter and sort by
-salesperson and next-step owner, ascending or descending. Salesperson means
+Business Development Rep (BDR) and next-step owner, ascending or descending. The BDR is
 the original outreach owner, falling back to the record creator. Next-step
 owner can be explicitly selected; otherwise the CAE owns CRM follow-up and the
 outreach owner owns pre-handoff follow-up. The source owner is not reassigned.

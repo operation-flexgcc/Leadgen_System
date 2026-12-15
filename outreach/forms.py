@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from urllib.parse import urlsplit
 
 from django import forms
@@ -14,11 +15,31 @@ from .permissions import active_role, can_view_all_outreach, is_manager, role_me
 
 
 class DateInput(forms.DateInput):
-    input_type = "date"
+    # Native date inputs force the device locale. Keep the visible text
+    # consistent and enhance it with a calendar button when supported.
+    def __init__(self, attrs=None):
+        super().__init__({"placeholder": "DD Mon, YYYY", "data-picker": "date", **(attrs or {})})
+
+    def format_value(self, value):
+        if isinstance(value, str):
+            try:
+                value = date.fromisoformat(value)
+            except ValueError:
+                return value
+        return super().format_value(value)
 
 
 class DateTimeLocalInput(forms.DateTimeInput):
-    input_type = "datetime-local"
+    def __init__(self, attrs=None):
+        super().__init__({"placeholder": "DD Mon, YYYY HH:MM", "data-picker": "datetime-local", **(attrs or {})})
+
+    def format_value(self, value):
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError:
+                return value
+        return super().format_value(value)
 
 
 class OperatorSelect(forms.Select):
@@ -80,7 +101,7 @@ class ProspectForm(forms.ModelForm):
             "questions_for_founders": forms.Textarea(attrs={"rows": 3}),
             "next_action_date": DateInput(),
             "first_contact_date": DateInput(),
-            "meeting_scheduled_at": DateTimeLocalInput(format="%Y-%m-%dT%H:%M"),
+            "meeting_scheduled_at": DateTimeLocalInput(),
             "comments": forms.Textarea(attrs={"rows": 4}),
         }
         help_texts = {
@@ -105,7 +126,6 @@ class ProspectForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.was_escalated = self.instance.founder_escalation_required
         self.user = user
-        self.fields["meeting_scheduled_at"].input_formats = ["%Y-%m-%dT%H:%M"]
         selected_workstream = (
             self.data.get("workstream")
             if self.is_bound
@@ -147,7 +167,7 @@ class ProspectForm(forms.ModelForm):
             self.fields["owner"].queryset = (
                 get_user_model().objects.filter(owner_query).select_related("profile").prefetch_related("profile__additional_roles").distinct().order_by("first_name", "email")
             )
-            self.fields["owner"].label = "Assigned outreach user"
+            self.fields["owner"].label = "Business Development Rep (BDR)"
             self.fields["owner"].empty_label = "Unassigned role queue"
             self.fields["owner"].label_from_instance = lambda operator: (
                 f"{operator.get_full_name() or operator.email} - {operator.profile.roles_display}"
@@ -185,7 +205,7 @@ class ProspectForm(forms.ModelForm):
         workstream = cleaned_data.get("workstream")
         owner = cleaned_data.get("owner") if is_manager(self.user) else self.user
         if owner and workstream and not owner.profile.has_role(workstream):
-            self.add_error("owner", "Choose an outreach user whose class matches the selected workstream.")
+            self.add_error("owner", "Choose a BDR whose class matches the selected workstream.")
 
         if not any(
             cleaned_data.get(field_name)
@@ -277,7 +297,7 @@ class BulkProspectImportForm(forms.Form):
     owner = forms.ModelChoiceField(
         queryset=get_user_model().objects.none(),
         required=False,
-        label="Assigned outreach user",
+        label="Business Development Rep (BDR)",
         widget=OperatorSelect(),
         help_text="Leave unassigned to add the imported prospects to the selected role queue.",
     )
@@ -330,7 +350,7 @@ class BulkProspectImportForm(forms.Form):
         if owner and workstream and not owner.profile.has_role(workstream):
             self.add_error(
                 "owner",
-                "Choose an outreach user whose class matches the target workstream.",
+                "Choose a BDR whose class matches the target workstream.",
             )
         return cleaned_data
 
@@ -462,7 +482,7 @@ class OutreachForm(forms.ModelForm):
 
 
 class DashboardFilterForm(forms.Form):
-    sort = forms.ChoiceField(required=False, choices=[("", "Next action date"), ("salesperson", "Salesperson A–Z"), ("-salesperson", "Salesperson Z–A"), ("next_owner", "Next-step owner A–Z"), ("-next_owner", "Next-step owner Z–A")], label="Sort by")
+    sort = forms.ChoiceField(required=False, choices=[("", "Next action date"), ("salesperson", "BDR A–Z"), ("-salesperson", "BDR Z–A"), ("next_owner", "Next-step owner A–Z"), ("-next_owner", "Next-step owner Z–A")], label="Sort by")
     next_owner = forms.ModelChoiceField(queryset=get_user_model().objects.none(), required=False, label="Next-step owner", empty_label="All next-step owners")
     DUE_CHOICES = [
         ("", "All action dates"),
@@ -500,7 +520,7 @@ class DashboardFilterForm(forms.Form):
         label="User class",
     )
     outreach_count = forms.ChoiceField(required=False, choices=OUTREACH_CHOICES, label="Number of outreaches")
-    owner = forms.ModelChoiceField(queryset=get_user_model().objects.none(), required=False, empty_label="All outreach users")
+    owner = forms.ModelChoiceField(queryset=get_user_model().objects.none(), required=False, empty_label="All BDRs")
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
@@ -517,7 +537,7 @@ class DashboardFilterForm(forms.Form):
             self.fields["owner"].label_from_instance = lambda operator: (
                 f"{operator.get_full_name() or operator.email} - {operator.profile.roles_display}"
             )
-            self.fields["owner"].label = "Salesperson"
+            self.fields["owner"].label = "Business Development Rep (BDR)"
         else:
             self.fields.pop("owner")
             self.fields.pop("workstream")
@@ -589,7 +609,7 @@ class UserProvisionForm(forms.Form):
         if self.instance and Profile.Role.ACCOUNT_EXECUTIVE not in roles and (
             self.instance.assigned_escalations.exists() or self.instance.founder_cae_assignments.exists()
         ):
-            raise forms.ValidationError("Reassign this executive's CRM records and legacy escalation routes before changing their role.")
+            raise forms.ValidationError("Reassign this Account Executive's CRM records and legacy escalation routes before changing their role.")
         return roles
 
     def clean(self):

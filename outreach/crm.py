@@ -27,6 +27,7 @@ from .models import (
 from .permissions import (
     active_role,
     can_edit_lead,
+    can_update_status,
     can_submit_lead,
     can_view_crm,
     is_manager,
@@ -88,7 +89,7 @@ def activity(lead, user, kind, comment="", before=None, after=None):
 def require_editor(user, lead):
     if not can_edit_lead(user, lead):
         raise PermissionDenied(
-            "Only the assigned executive or a manager can update this record."
+            "Only the assigned Account Executive or a manager can update this record."
         )
 
 
@@ -184,14 +185,15 @@ def approve_lead(user, lead_id, data):
     lead.approved_at = timezone.now()
     lead.version += 1
     lead.save(update_fields=["approval_status", "approved_by", "approved_at", "version", "updated_at"])
-    activity(lead, user, "approved", "Manager approved the lead for CAE follow-up.")
+    activity(lead, user, "approved", "Manager approved the lead for Account Executive follow-up.")
     return form, lead
 
 
 @transaction.atomic
 def mark_dead(user, lead_id, data):
     lead = get_object_or_404(Escalation.objects.select_for_update(), pk=lead_id)
-    require_editor(user, lead)
+    if not can_update_status(user, lead):
+        raise PermissionDenied
     if lead.status == Escalation.Status.CONVERTED:
         raise PermissionDenied("Close the linked sales opportunity instead.")
     form = DeadLeadForm(data)
@@ -217,7 +219,7 @@ def remove_test_lead(user, lead_id, confirmation):
     lead = get_object_or_404(Escalation.objects.select_for_update(), pk=lead_id)
     prospect = Prospect.objects.select_for_update().get(pk=lead.prospect_id)
     if not prospect.is_test or confirmation != prospect.company_name:
-        raise PermissionDenied("Only a labelled synthetic record with an exact name confirmation may be removed.")
+        raise PermissionDenied("Only a labeled synthetic record with an exact name confirmation may be removed.")
     # Test samples must not be intermingled with real outreach/imports.
     if prospect.outreaches.exists() or prospect.import_batch_id:
         raise PermissionDenied("This sample has outreach or import history; ask an administrator to review it.")
@@ -275,7 +277,8 @@ def escalate_prospect(user, prospect_id, data, historical=False):
 @transaction.atomic
 def update_lead(user, lead_id, data):
     lead = get_object_or_404(Escalation.objects.select_for_update(), pk=lead_id)
-    require_editor(user, lead)
+    if not can_update_status(user, lead):
+        raise PermissionDenied
     if lead.status == Escalation.Status.CONVERTED:
         raise PermissionDenied("Update the linked sales opportunity after conversion.")
     before = snapshot(
@@ -286,16 +289,23 @@ def update_lead(user, lead_id, data):
         ],
     )
     form = LeadUpdateForm(data, instance=lead, user=user)
+    if form.status_only and set(data) - set(form.fields) - {"csrfmiddlewaretoken"}:
+        raise PermissionDenied("Only status and its supporting details can change while approval is pending.")
     if not form.is_valid() or not version_matches(form, lead):
         return form, None
     lead = form.save(commit=False)
+    if form.status_only and lead.status == Escalation.Status.DROPPED:
+        # Pending status forms deliberately omit the follow-up fields.
+        lead.next_action = ""
+        lead.next_action_date = None
+        lead.next_action_owner = None
     lead.version += 1
     lead.save()
     activity(
         lead,
         user,
         "lead_updated",
-        form.cleaned_data["comment"],
+        form.cleaned_data.get("comment", ""),
         before,
         snapshot(lead, before),
     )

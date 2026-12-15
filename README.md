@@ -1,12 +1,12 @@
 # FlexGCC Outreach 3
 
-FlexGCC Outreach is a Google-authenticated outreach and sales CRM for sales interns, inside sales, LinkedIn operators, client account executives, managers, system administrators, and read-only AI users.
+FlexGCC Outreach is a Google-authenticated outreach and sales CRM for sales interns, inside sales, LinkedIn operators, Account Executives, managers, system administrators, and read-only AI users.
 
 Each person may have multiple roles assigned in **Users**. Multi-role users choose a role after each login and can use **Switch role** later; only the selected role's permissions apply. Single-role users enter their workspace directly. Existing accounts retain their original role. See [multiple-role behavior and deployment notes](docs/executive-crm.md#multiple-roles-and-sign-in).
 
 ## Executive CRM update
 
-Sales interns and inside sales submit a short lead form only when ready for executive follow-up. LinkedIn operators keep their existing workflow and explicitly escalate a responding prospect to a selected executive. Executive ownership is separate from the original outreach owner. All executives can see the shared lead queue and sales pipeline; only the assigned executive or a manager can update a record. See [the CRM rollout and operating guide](docs/executive-crm.md) for migration, permissions, validation, API contracts and release checks. In-app API documentation is available at `/api-access/crm/`.
+Sales interns and inside sales submit a short lead form only when ready for executive follow-up. LinkedIn operators keep their existing workflow and explicitly escalate a responding prospect to a selected executive. Executive ownership is separate from the original outreach owner. Account Executives start with their own leads across all Business Development Reps (BDRs). The shared queue remains available. The assigned Account Executive can update status even before manager approval. See [the CRM rollout and operating guide](docs/executive-crm.md) for migration, permissions, validation, API contracts and release checks. In-app API documentation is available at `/api-access/crm/`.
 
 ## Handover documents
 
@@ -40,7 +40,7 @@ The canonical source and production release repository is [operation-flexgcc/Lea
 | Sales intern | Submits ready leads to an executive; reads own handoffs and retains outreach history |
 | Inside sales | Submits ready leads to an executive; reads own handoffs and retains outreach history |
 | LinkedIn outreach | Operates one founder account per prospect and sees assigned prospects plus its unassigned role queue |
-| Client account executive | Reads all escalated leads and opportunities; updates only assigned records |
+| Account Executive | Opens on assigned leads, can view the shared queue and can only update assigned records |
 | Manager | Sees and updates all prospects across all three outreach classes |
 | System admin | Has manager visibility and adds, edits, disables, restores, or deletes users |
 | AI user | Sees all outreach, CRM, pipeline, historical-review, and user-access data but cannot add, edit, delete, claim, submit, escalate, comment, or reassign records; bearer tokens are GET-only |

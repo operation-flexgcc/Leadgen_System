@@ -46,8 +46,8 @@
                 <tr>
                     <td><code>{{ token.token_prefix }}…</code><span class="cell-secondary">Does not expire automatically</span></td>
                     <td>{{ token.get_role_display }}</td>
-                    <td>{{ token.created_at|date:"j M Y, g:i A" }}</td>
-                    <td>{% if token.last_used_at %}{{ token.last_used_at|date:"j M Y, g:i A" }}{% else %}<span class="muted">Not used yet</span>{% endif %}</td>
+                    <td>{{ token.created_at|date:'d M, Y g:i A' }}</td>
+                    <td>{% if token.last_used_at %}{{ token.last_used_at|date:'d M, Y g:i A' }}{% else %}<span class="muted">Not used yet</span>{% endif %}</td>
                     <td>
                         <div class="row-actions">
                             <form method="post" action="{% url 'api_access_token_revoke' token.pk %}">

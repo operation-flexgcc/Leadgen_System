@@ -37,7 +37,7 @@
             <span>02</span>
             <div>
                 <h2>Assignment</h2>
-                <p>{% if current_user_is_manager %}Choose the role queue and optionally assign one matching outreach user.{% else %}Imported prospects will be assigned to you in your current user class.{% endif %}</p>
+                <p>{% if current_user_is_manager %}Choose the role queue and optionally assign one matching Business Development Rep (BDR).{% else %}Imported prospects will be assigned to you in your current user class.{% endif %}</p>
             </div>
         </div>
         <div class="form-grid">
@@ -81,7 +81,7 @@
             <tbody>
                 {% for batch in recent_batches %}
                 <tr>
-                    <td>{{ batch.created_at|date:"j M Y, H:i" }}</td>
+                    <td>{{ batch.created_at|date:'d M, Y H:i' }}</td>
                     <td>{{ batch.source_filename }}</td>
                     <td>{{ batch.get_target_workstream_display }}</td>
                     <td>{{ batch.created_count }}</td>

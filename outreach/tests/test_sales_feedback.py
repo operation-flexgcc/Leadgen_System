@@ -72,9 +72,8 @@ class SalesFeedbackTests(CompanyApiTestMixin, TestCase):
         for user in [self.sales, self.cae, self.ai]:
             with self.assertRaises(PermissionDenied):
                 crm.approve_lead(user, lead.pk, {"version": lead.version})
-        for operation, data in [(crm.update_lead, {"version": 1, "status": "following_up"}),
-                                (crm.convert_lead, {}), (crm.add_comment, {"comment": "No"}),
-                                (crm.mark_dead, {"version": 1})]:
+        for operation, data in [(crm.update_lead, {"version": 1, "status": "following_up", "next_action": "Call"}),
+                                (crm.convert_lead, {}), (crm.add_comment, {"comment": "No"})]:
             with self.assertRaises(PermissionDenied):
                 operation(self.cae, lead.pk, data)
         with self.assertRaises(PermissionDenied):

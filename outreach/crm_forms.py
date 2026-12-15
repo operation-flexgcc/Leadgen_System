@@ -43,7 +43,7 @@ class LegacyRoutingForm(StyledForm, forms.Form):
             self.fields[key] = ExecutiveChoice(
                 queryset=executives(), required=False, label=label,
                 initial=current.get(key), empty_label="Leave unchanged / not configured",
-                help_text="Select the existing active CAE account for this founder. Manager-only accounts are excluded.",
+                help_text="Select the existing active Account Executive account for this founder. Manager-only accounts are excluded.",
             )
         self.style()
 
@@ -64,7 +64,7 @@ class LegacyRoutingForm(StyledForm, forms.Form):
 class SubmissionForm(StyledForm, forms.ModelForm):
     is_test = forms.BooleanField(required=False, label="Synthetic test record", help_text="For verification only. A system admin can permanently remove this sample and its CRM history. Never use for real business data.")
     assigned_to = ExecutiveChoice(
-        queryset=get_user_model().objects.none(), label="Account executive"
+        queryset=get_user_model().objects.none(), label="Account Executive"
     )
     context = forms.CharField(
         max_length=5000,
@@ -125,7 +125,7 @@ class SubmissionForm(StyledForm, forms.ModelForm):
 
 class HandoffForm(StyledForm, forms.Form):
     assigned_to = ExecutiveChoice(
-        queryset=get_user_model().objects.none(), label="Account executive"
+        queryset=get_user_model().objects.none(), label="Account Executive"
     )
     context = forms.CharField(
         max_length=5000,
@@ -164,7 +164,7 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
     discovery_at = MeetingWallTimeField(
         required=False,
         label="Discovery meeting time",
-        widget=DateTimeLocalInput(format="%Y-%m-%dT%H:%M"),
+        widget=DateTimeLocalInput(),
         help_text="Enter the time in the meeting time zone specified below.",
     )
     version = forms.IntegerField(widget=forms.HiddenInput())
@@ -190,12 +190,12 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
         ]
         widgets = {
             "next_action_date": DateInput(),
-            "discovery_at": DateTimeLocalInput(format="%Y-%m-%dT%H:%M"),
+            "discovery_at": DateTimeLocalInput(),
             "discovery_outcome": forms.Textarea(attrs={"rows": 3}),
             "drop_reason": forms.Textarea(attrs={"rows": 2}),
         }
         labels = {
-            "assigned_to": "Account executive",
+            "assigned_to": "Account Executive",
             "discovery_at": "Discovery meeting time",
             "discovery_timezone": "Meeting time zone (e.g. America/Chicago)",
         }
@@ -206,42 +206,63 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.initial["version"] = self.instance.version
+        self.status_only = not is_manager(user) and self.instance.approval_status == Escalation.Approval.PENDING
         if self.instance.discovery_at and self.instance.discovery_timezone:
             try:
                 self.initial["discovery_at"] = timezone.localtime(
                     self.instance.discovery_at,
                     ZoneInfo(self.instance.discovery_timezone),
                 ).replace(tzinfo=None)
-            except ZoneInfoNotFoundError:
+            except (ZoneInfoNotFoundError, ValueError):
                 pass
         self.fields["status"].choices = [
             (v, l)
             for v, l in Escalation.Status.choices
             if v != Escalation.Status.CONVERTED
         ]
-        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned CAE.")
+        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
         if is_manager(user):
             self.fields["assigned_to"] = ExecutiveChoice(
                 queryset=executives(),
-                label="Account executive",
+                label="Account Executive",
             )
         else:
             self.fields.pop("assigned_to")
+        if self.status_only:
+            for name in ("next_action", "next_action_date", "next_action_owner", "comment"):
+                self.fields.pop(name)
+            for name, required_for in self.status_fields.items():
+                self.fields[name].widget.attrs["data-for-status"] = required_for
         self.style()
+
+    status_fields = {
+        "discovery_at": Escalation.Status.DISCOVERY_SCHEDULED,
+        "discovery_timezone": Escalation.Status.DISCOVERY_SCHEDULED,
+        "discovery_outcome": Escalation.Status.DISCOVERY_COMPLETED,
+        "drop_reason": Escalation.Status.DROPPED,
+    }
 
     def clean(self):
         data = super().clean()
+        if self.status_only:
+            # Keep all inputs available for corrections on a validation error.
+            # ModelForm applies only cleaned fields to the locked instance.
+            for name, required_for in self.status_fields.items():
+                if data.get("status") != required_for:
+                    data.pop(name, None)
+        elif data.get("status") == Escalation.Status.DROPPED:
+            data.update(next_action="", next_action_date=None, next_action_owner=None)
         tz_name = data.get("discovery_timezone", "").strip()
         if tz_name:
             try:
                 meeting_tz = ZoneInfo(tz_name)
-            except ZoneInfoNotFoundError:
+            except (ZoneInfoNotFoundError, ValueError):
                 self.add_error(
                     "discovery_timezone",
                     "Use an IANA time zone such as America/Chicago or Asia/Kolkata.",
                 )
             else:
-                # datetime-local is a wall-clock time in the explicitly selected zone.
+                # The entered time is a wall-clock time in the explicitly selected zone.
                 value = data.get("discovery_at")
                 if value:
                     naive = value.replace(tzinfo=None)
@@ -286,7 +307,7 @@ class DeadLeadForm(StyledForm, forms.Form):
 class OpportunityForm(StyledForm, forms.ModelForm):
     version = forms.IntegerField(required=False, widget=forms.HiddenInput())
     assigned_to = ExecutiveChoice(
-        queryset=get_user_model().objects.none(), label="Account executive"
+        queryset=get_user_model().objects.none(), label="Account Executive"
     )
     comment = forms.CharField(
         required=False,
@@ -329,7 +350,7 @@ class OpportunityForm(StyledForm, forms.ModelForm):
 
     def __init__(self, *args, user, lead, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned CAE.")
+        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
         if self.instance.pk:
             self.fields.pop("decision_note")
             self.initial["version"] = self.instance.version
@@ -360,29 +381,33 @@ class CommentForm(StyledForm, forms.Form):
     )
 
     def __init__(self, *args, **kwargs):
+        kwargs.setdefault("auto_id", "activity_%s")
         super().__init__(*args, **kwargs)
         self.style()
 
 
 class CRMFilterForm(forms.Form):
-    salesperson = ExecutiveChoice(queryset=get_user_model().objects.none(), required=False, label="Salesperson", empty_label="All salespeople")
+    salesperson = ExecutiveChoice(queryset=get_user_model().objects.none(), required=False, label="Business Development Rep (BDR)", empty_label="All BDRs")
     next_owner = ExecutiveChoice(queryset=get_user_model().objects.none(), required=False, label="Next-step owner", empty_label="All next-step owners")
     lead_source = forms.ChoiceField(required=False, choices=[("", "All lead sources"), *Prospect.LeadSource.choices])
     approval_status = forms.ChoiceField(required=False, choices=[("", "All approvals"), *Escalation.Approval.choices], label="Approval")
-    sort = forms.ChoiceField(required=False, choices=[("", "Next action date"), ("salesperson", "Salesperson A–Z"), ("-salesperson", "Salesperson Z–A"), ("next_owner", "Next-step owner A–Z"), ("-next_owner", "Next-step owner Z–A")], label="Sort by")
+    sort = forms.ChoiceField(required=False, choices=[("", "Next action date"), ("salesperson", "BDR A–Z"), ("-salesperson", "BDR Z–A"), ("next_owner", "Next-step owner A–Z"), ("-next_owner", "Next-step owner Z–A")], label="Sort by")
     search = forms.CharField(required=False, label="Company, contact or opportunity")
     assigned_to = ExecutiveChoice(
         queryset=get_user_model().objects.none(),
         required=False,
-        label="Executive",
-        empty_label="All executives",
+        label="Account Executive",
+        empty_label="All Account Executives",
     )
     source_channel = forms.ChoiceField(
         required=False,
         choices=[("", "All channels"), *Prospect.Workstream.choices],
         label="Legacy outreach channel",
     )
-    status = forms.ChoiceField(required=False)
+    status = forms.MultipleChoiceField(
+        choices=Escalation.Status.choices, widget=forms.CheckboxSelectMultiple,
+        error_messages={"required": "Select at least one status."},
+    )
     due = forms.ChoiceField(
         required=False,
         choices=[
@@ -406,7 +431,7 @@ class CRMFilterForm(forms.Form):
         required=False, widget=DateInput(), label="Expected close through"
     )
 
-    def __init__(self, *args, pipeline=False, **kwargs):
+    def __init__(self, *args, pipeline=False, browser=False, **kwargs):
         super().__init__(*args, **kwargs)
         for name in ["salesperson", "next_owner"]:
             self.fields[name].queryset = get_user_model().objects.order_by("first_name", "email")
@@ -415,15 +440,20 @@ class CRMFilterForm(forms.Form):
             .objects.filter(role_membership_query([Profile.Role.ACCOUNT_EXECUTIVE])).distinct()
             .order_by("first_name", "email")
         )
-        self.fields["status"].choices = [
-            ("", "All stages" if pipeline else "All statuses"),
-            *(Opportunity.Stage.choices if pipeline else Escalation.Status.choices),
-        ]
+        if pipeline or not browser:
+            self.fields["status"] = forms.ChoiceField(
+                label="Stage" if pipeline else "Status", required=False,
+                choices=[("", "All stages" if pipeline else "All statuses"),
+                         *(Opportunity.Stage.choices if pipeline else Escalation.Status.choices)],
+            )
         if not pipeline:
             self.fields.pop("close_from")
             self.fields.pop("close_to")
+            self.order_fields(["assigned_to", "salesperson", "search", "lead_source", "source_channel",
+                               "next_owner", "approval_status", "due", "date_from", "date_to", "sort", "status"])
         for field in self.fields.values():
-            field.widget.attrs["class"] = "filter-control"
+            if not isinstance(field.widget, forms.CheckboxSelectMultiple):
+                field.widget.attrs["class"] = "filter-control"
 
     def clean(self):
         data = super().clean()

@@ -19,12 +19,12 @@
     <a class="metric-card metric-accent" href="?">
         <span>Total prospects</span>
         <strong>{{ summary.total }}</strong>
-        {% if current_user_can_view_all_outreach %}<small>{{ summary.unassigned }} unassigned · {{ operator_count }} active outreach user{{ operator_count|pluralize }}</small>{% else %}<small>Assigned to you or ready to claim</small>{% endif %}
+        {% if current_user_can_view_all_outreach %}<small>{{ summary.unassigned }} unassigned · {{ operator_count }} active BDR{{ operator_count|pluralize }}</small>{% else %}<small>Assigned to you or ready to claim</small>{% endif %}
     </a>
     <a class="metric-card" href="?due=today">
         <span>Actions today</span>
         <strong>{{ summary.actions_today }}</strong>
-        <small>{{ today|date:"D, j M" }}</small>
+        <small>{{ today|date }}</small>
     </a>
     <a class="metric-card {% if summary.overdue %}metric-warning{% endif %}" href="?due=overdue">
         <span>Overdue</span>
@@ -113,7 +113,7 @@
         </div>
         {% if current_user_can_view_all_outreach %}
         <div>
-            <label for="{{ filter_form.owner.id_for_label }}">Salesperson</label>
+            <label for="{{ filter_form.owner.id_for_label }}">Business Development Rep (BDR)</label>
             {{ filter_form.owner }}
         </div>
         {% endif %}
@@ -132,7 +132,7 @@
                 <tr>
                     <th>Company</th>
                     <th>Contact</th>
-                    {% if current_user_can_view_all_outreach %}<th>User class</th><th>Salesperson</th>{% endif %}
+                    {% if current_user_can_view_all_outreach %}<th>User class</th><th>BDR</th>{% endif %}
                     <th>Next-step owner</th>
                     <th>Stage / status</th>
                     <th>Outreaches</th>
@@ -170,7 +170,7 @@
                         {% if prospect.effective_action %}
                         <span>{{ prospect.effective_action|truncatechars:42 }}</span>
                         <span class="cell-secondary {% if prospect.effective_action_date < today %}text-danger{% elif prospect.effective_action_date == today %}text-today{% endif %}">
-                            {% if prospect.effective_action_date == today %}Today{% else %}{{ prospect.effective_action_date|date:"j M Y" }}{% endif %}
+                            {% if prospect.effective_action_date == today %}Today · {% endif %}{{ prospect.effective_action_date|date }}
                         </span>
                         {% else %}
                         <span class="muted">Not set</span>

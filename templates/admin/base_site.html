@@ -1,0 +1,10 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrahead %}
+    {{ block.super }}
+    <script defer src="{% static 'js/admin-dates.js' %}"></script>
+{% endblock %}
+{% block extrastyle %}
+    {{ block.super }}
+    <style>input.vDateField { min-width: 9em; }</style>
+{% endblock %}

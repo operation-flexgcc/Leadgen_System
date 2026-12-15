@@ -6,7 +6,7 @@
         {% if not current_user_is_read_only %}<a class="back-link" href="{% url 'prospect_bulk_import' %}">← Import another CSV</a>{% endif %}
         <p class="eyebrow">Bulk ingestion result</p>
         <h1>{{ batch.source_filename }}</h1>
-        <p>Imported {{ batch.created_at|date:"j M Y, H:i" }} by {{ batch.uploaded_by.get_full_name|default:batch.uploaded_by.email }}.</p>
+        <p>Imported {{ batch.created_at|date:'d M, Y H:i' }} by {{ batch.uploaded_by.get_full_name|default:batch.uploaded_by.email }}.</p>
     </div>
     <a class="button-secondary" href="{% url 'dashboard' %}">View dashboard</a>
 </section>
@@ -27,7 +27,7 @@
     </div>
     <dl class="import-batch-details">
         <div><dt>Workstream</dt><dd>{{ batch.get_target_workstream_display }}</dd></div>
-        <div><dt>Owner</dt><dd>{% if batch.owner %}{{ batch.owner.get_full_name|default:batch.owner.email }}{% else %}Unassigned role queue{% endif %}</dd></div>
+        <div><dt>Business Development Rep (BDR)</dt><dd>{% if batch.owner %}{{ batch.owner.get_full_name|default:batch.owner.email }}{% else %}Unassigned role queue{% endif %}</dd></div>
         <div><dt>Remaining prospects</dt><dd>{{ remaining_count }}</dd></div>
         <div><dt>Rolled back</dt><dd>{{ batch.rolled_back_count }}</dd></div>
     </dl>

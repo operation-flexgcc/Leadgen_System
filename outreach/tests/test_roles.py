@@ -78,7 +78,7 @@ class MultipleRoleTests(TestCase):
         self.client.force_login(self.multi)
         response = self.client.get(reverse("choose_role"))
         self.assertContains(response, "Inside sales")
-        self.assertContains(response, "Client account executive")
+        self.assertContains(response, "Account Executive")
         self.assertNotContains(response, 'value="system_admin"')
         self.assertNotContains(response, 'href="/system/users/"')
         self.assertIn("no-store", response["Cache-Control"])
@@ -108,7 +108,7 @@ class MultipleRoleTests(TestCase):
         self.select("account_executive")
         response = self.client.get(reverse("crm_lead_list"))
         self.assertContains(response, "+ Add lead")
-        self.assertEqual(response.context["current_user_role_label"], "Client account executive")
+        self.assertEqual(response.context["current_user_role_label"], "Account Executive")
 
     def test_active_role_not_union_controls_permissions(self):
         self.multi.profile.set_roles(["inside_sales", "system_admin"])

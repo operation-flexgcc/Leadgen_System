@@ -75,7 +75,7 @@ class Escalation(models.Model):
                 or not self.assigned_to.profile.has_role(Profile.Role.ACCOUNT_EXECUTIVE)
             )
         ):
-            errors["assigned_to"] = "Choose an active client account executive."
+            errors["assigned_to"] = "Choose an active Account Executive."
         if bool(self.next_action.strip()) != bool(self.next_action_date):
             errors["next_action_date"] = "Set the next action and its date together."
         if self.status == self.Status.DISCOVERY_SCHEDULED:

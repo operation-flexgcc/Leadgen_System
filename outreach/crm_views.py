@@ -6,6 +6,7 @@ from django.core.paginator import Paginator
 from django.db.models import Case, Count, F, Q, Sum, When
 from django.db.models.functions import Coalesce, Lower
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -23,10 +24,12 @@ from .crm_forms import (
 from .models import Escalation, Opportunity, Prospect
 from .permissions import (
     can_edit_lead,
+    can_update_status,
     can_submit_lead,
     can_view_user_access,
     can_view_crm,
     is_ai_user,
+    is_account_executive,
     is_manager,
     is_submission_user,
     is_system_admin,
@@ -51,7 +54,7 @@ def legacy_routing(request):
             except ValidationError as error:
                 form.add_error(None, "; ".join(error.messages))
             else:
-                messages.success(request, "CAE routing saved. Review the preview before importing historical escalations. Existing CRM assignments are unchanged.")
+                messages.success(request, "Account Executive routing saved. Review the preview before importing historical escalations. Existing CRM assignments are unchanged.")
                 return redirect("crm_legacy_routing")
         elif action == "backfill":
             try:
@@ -62,7 +65,7 @@ def legacy_routing(request):
                 messages.error(request, "Confirm the current preview before importing; previews expire after 30 minutes.")
             else:
                 created, skipped = legacy_handoffs.backfill(request.user, review["targets"])
-                messages.success(request, f"Historical import completed: {created} CAE leads added; {skipped} unchanged or no longer eligible. Original outreach records were preserved.")
+                messages.success(request, f"Historical import completed: {created} leads assigned to Account Executives; {skipped} unchanged or no longer eligible. Original outreach records were preserved.")
                 return redirect("crm_legacy_routing")
     rows = legacy_handoffs.preview()
     targets = [(row["prospect"].pk, row["executive"].pk) for row in rows if not row["reason"]]
@@ -82,6 +85,11 @@ def activity_page(request, lead):
     )
 
 
+def detail_redirect(request, pk, route="crm_lead_detail"):
+    # Carry the list filters through POST without accepting a redirect URL.
+    return redirect(reverse(route, args=[pk], query=request.GET))
+
+
 @login_required
 def api_guide(request):
     return render(
@@ -91,8 +99,17 @@ def api_guide(request):
     )
 
 
-def filtered_records(rows, params, pipeline=False):
-    form = CRMFilterForm(params or None, pipeline=pipeline)
+def filtered_records(rows, params, pipeline=False, *, browser_user=None):
+    # Apply defaults only to the browser queue. An explicit blank executive
+    # means "All", including on page changes and returns from a detail view.
+    queue = browser_user is not None and not pipeline
+    if queue:
+        params = params.copy()
+        if is_account_executive(browser_user):
+            params.setdefault("assigned_to", str(browser_user.pk))
+        if "status" not in params and "status_filter" not in params:
+            params.setlist("status", [value for value in Escalation.Status.values if value != Escalation.Status.DROPPED])
+    form = CRMFilterForm(params or None, pipeline=pipeline, browser=queue)
     prefix = "escalation__" if pipeline else ""
     rows = rows.annotate(
         salesperson_id=Coalesce(prefix + "prospect__owner_id", prefix + "prospect__created_by_id"),
@@ -136,7 +153,8 @@ def filtered_records(rows, params, pipeline=False):
     if data["approval_status"]:
         rows = rows.filter(**{prefix + "approval_status": data["approval_status"]})
     if data["status"]:
-        rows = rows.filter(**{"stage" if pipeline else "status": data["status"]})
+        lookup = "stage" if pipeline else ("status__in" if queue else "status")
+        rows = rows.filter(**{lookup: data["status"]})
     for key, lookup in [
         ("date_from", "escalated_at__date__gte"),
         ("date_to", "escalated_at__date__lte"),
@@ -186,7 +204,7 @@ def ordered_records(rows, form):
 
 
 def list_context(request, rows, pipeline=False):
-    form, rows = filtered_records(rows, request.GET, pipeline=pipeline)
+    form, rows = filtered_records(rows, request.GET, pipeline=pipeline, browser_user=request.user)
     active = rows.exclude(
         **(
             {"stage__in": [Opportunity.Stage.WON, Opportunity.Stage.LOST]}
@@ -292,7 +310,7 @@ def handoff(request, pk):
     if request.method == "POST":
         form, lead = crm.escalate_prospect(request.user, pk, request.POST)
         if lead:
-            messages.success(request, "The account executive handoff is recorded.")
+            messages.success(request, "The Account Executive handoff is recorded.")
             return redirect(lead)
     return render(
         request,
@@ -300,7 +318,7 @@ def handoff(request, pk):
         {
             "form": form,
             "title": f"Escalate {prospect.company_name}",
-            "intro": "Select the responsible executive and record the client reply and next-step context.",
+            "intro": "Select the responsible Account Executive and record the client reply and next-step context.",
             "submit_label": "Escalate lead",
             "back_url": "dashboard",
             "executive_required": True,
@@ -313,17 +331,18 @@ def handoff(request, pk):
 def lead_detail(request, pk):
     lead = get_object_or_404(crm.visible_leads(request.user), pk=pk)
     editable = can_edit_lead(request.user, lead)
+    status_editable = can_update_status(request.user, lead)
     converted = lead.status == Escalation.Status.CONVERTED
     form = (
         LeadUpdateForm(instance=lead, user=request.user)
-        if editable and not converted
+        if status_editable and not converted
         else None
     )
     if request.method == "POST":
         form, saved = crm.update_lead(request.user, pk, request.POST)
         if saved:
             messages.success(request, "Lead updated.")
-            return redirect(saved)
+            return detail_redirect(request, pk)
         # ModelForm validation can mutate its instance; display stored data.
         lead.refresh_from_db()
     return render(
@@ -337,7 +356,7 @@ def lead_detail(request, pk):
             "activities": activity_page(request, lead),
             "opportunity": Opportunity.objects.filter(escalation=lead).first(),
             "pipeline_detail": False,
-            "dead_form": DeadLeadForm(initial={"version": lead.version}) if editable and not converted and lead.status != Escalation.Status.DROPPED else None,
+            "dead_form": DeadLeadForm() if status_editable and not converted and lead.status != Escalation.Status.DROPPED else None,
         },
     )
 
@@ -350,7 +369,7 @@ def approve(request, pk):
         messages.success(request, "Lead approved for executive follow-up.")
     else:
         messages.error(request, "; ".join(form.errors.as_text().splitlines()))
-    return redirect("crm_lead_detail", pk=pk)
+    return detail_redirect(request, pk)
 
 
 @login_required
@@ -361,7 +380,7 @@ def dead(request, pk):
         messages.success(request, "Lead marked dead. Active follow-up cleared; history preserved.")
     else:
         messages.error(request, "; ".join(form.errors.as_text().splitlines()))
-    return redirect("crm_lead_detail", pk=pk)
+    return detail_redirect(request, pk)
 
 
 @login_required
@@ -438,7 +457,7 @@ def opportunity_detail(request, pk):
         form, saved = crm.update_opportunity(request.user, pk, request.POST)
         if saved:
             messages.success(request, "Sales opportunity updated.")
-            return redirect(saved)
+            return detail_redirect(request, pk, "crm_opportunity_detail")
         record.refresh_from_db()
     return render(
         request,
@@ -463,7 +482,7 @@ def comment(request, pk):
         messages.success(request, "Comment added to the activity history.")
     else:
         messages.error(request, "Enter a comment of up to 5,000 characters.")
-    return redirect("crm_lead_detail", pk=pk)
+    return detail_redirect(request, pk)
 
 
 @login_required

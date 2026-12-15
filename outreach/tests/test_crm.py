@@ -179,8 +179,11 @@ class CRMTests(CompanyApiTestMixin, TestCase):
     def test_ae_shared_visibility_but_assigned_only_writes(self):
         lead = self.handoff()
         self.client.force_login(self.other)
-        self.assertContains(
+        self.assertNotContains(
             self.client.get(reverse("crm_lead_list")), self.prospect.company_name
+        )
+        self.assertContains(
+            self.client.get(reverse("crm_lead_list"), {"assigned_to": ""}), self.prospect.company_name
         )
         response = self.client.get(lead.get_absolute_url())
         self.assertContains(response, "Read-only view")

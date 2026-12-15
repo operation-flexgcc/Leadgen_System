@@ -8,7 +8,7 @@
     {% if prospect %}<p><a href="{{ prospect.get_absolute_url }}">Review original prospect and outreach history ↗</a></p>{% endif %}
 </section>
 {% if executive_required and not form.fields.assigned_to.queryset.exists %}
-<div class="form-alert">No active account executives are available. Ask a system administrator to add an executive in Users before submitting a handoff.</div>
+<div class="form-alert">No active Account Executives are available. Ask a system administrator to add an Account Executive in Users before submitting a handoff.</div>
 {% endif %}
 <form method="post" class="record-form compact-form" novalidate>
     {% csrf_token %}

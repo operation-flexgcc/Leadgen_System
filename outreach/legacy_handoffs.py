@@ -32,8 +32,8 @@ def recipient(prospect, *, lock=False):
     ).select_related("executive__profile").first()
     if route is None:
         raise ValidationError(
-            "No CAE is mapped to this founder account. Ask a system admin to configure "
-            "Legacy escalation routing, or use Escalate to executive to select an active CAE."
+            "No Account Executive is mapped to this founder account. Ask a system admin to configure "
+            "Legacy escalation routing, or use Escalate to Account Executive to select an active Account Executive."
         )
     route.full_clean()
     return route.executive
@@ -89,7 +89,7 @@ def ensure_handoff(prospect, actor, *, historical=False, outreach=None):
     evidence = outreach
     if historical:
         escalated_by, escalated_at, evidence = historical_evidence(prospect)
-    parts = ["Historical legacy escalation reviewed." if historical else "Legacy escalation sent to CAE."]
+    parts = ["Historical legacy escalation reviewed." if historical else "Legacy escalation sent to Account Executive."]
     if evidence:
         parts.append(f"Outreach #{evidence.sequence_number}: {evidence.get_activity_type_display()} on {evidence.outreach_date} (date only).")
     for label, value in [

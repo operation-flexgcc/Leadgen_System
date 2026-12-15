@@ -537,6 +537,19 @@ class MultiRoleWorkflowTests(AppTestMixin, TestCase):
             404,
         )
 
+    def test_meeting_round_trip_uses_display_date_and_accepts_legacy_input(self):
+        for entry in ("2026-11-07T10:00", "07 Nov, 2026 10:00"):
+            form = ProspectForm(data=self.prospect_form_data(
+                status=Prospect.Status.MEETING_SCHEDULED,
+                first_contact_date="07 Nov, 2026",
+                meeting_scheduled_at=entry, meeting_timezone="Asia/Kolkata",
+                meeting_participants="Sample contact",
+            ), user=self.intern)
+            self.assertTrue(form.is_valid(), form.errors)
+            displayed = ProspectForm(instance=form.save(commit=False), user=self.intern)
+            self.assertIn('value="07 Nov, 2026 10:00"', str(displayed["meeting_scheduled_at"]))
+            self.assertIn('value="07 Nov, 2026"', str(displayed["first_contact_date"]))
+
     def test_scheduled_meeting_requires_timezone_and_participants(self):
         form = ProspectForm(
             data=self.prospect_form_data(

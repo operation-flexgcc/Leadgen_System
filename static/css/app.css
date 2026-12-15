@@ -368,6 +368,18 @@ textarea.form-control { resize: vertical; }
 .header-inner { height: auto; min-height: 72px; gap: 24px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
 .primary-nav { flex-wrap: wrap; gap: 16px; }
 .crm-filters { padding: 22px; margin-bottom: 22px; }
+.crm-filters .field, .filter-bar > div { min-width: 0; }
+.lead-status-filter { border: 0; padding: 0; margin: 0; min-width: 0; grid-column: 1 / -1; }
+.lead-status-filter legend { font-size: .78rem; font-weight: 750; padding: 0; margin-bottom: 7px; }
+.lead-status-filter > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.lead-status-filter label { display: flex; align-items: center; gap: 7px; font-size: .8rem; cursor: pointer; border: 1px solid var(--line); padding: 7px 10px; border-radius: 8px; }
+.lead-status-filter label:has(:checked) { color: var(--green-dark); background: var(--green-soft); border-color: #a3d4be; }
+.lead-status-filter input { margin: 0; width: 16px; height: 16px; accent-color: var(--green); }
+.date-picker { display: block; position: relative; }
+.date-picker > [data-picker] { padding-right: 38px; }
+.date-picker button { position: absolute; inset: 1px 1px 1px auto; width: 36px; border: 0; border-radius: 7px; cursor: pointer; color: var(--green-dark); background: transparent; display: grid; place-items: center; }
+.date-picker button:hover { background: var(--green-soft); }
+.date-picker .native-picker { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .crm-shell .form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-top: 18px; }
 .crm-shell .detail-panel { padding: 22px; }
 .crm-shell .info-grid { padding: 16px 0; }
@@ -375,7 +387,10 @@ textarea.form-control { resize: vertical; }
 .crm-shell dd { overflow-wrap: anywhere; }
 .crm-filters .form-grid { grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); }
 .crm-readonly { padding: 14px 18px; background: var(--green-soft); border-radius: 10px; }
-.crm-editor { border-top: 1px solid var(--line); padding-top: 16px; }
+.crm-filters .filter-sort { display: flex; gap: 10px; align-items: center; margin-right: auto; }
+.crm-filters .filter-sort label { white-space: nowrap; margin: 0; }
+.crm-shell .detail-actions { flex-wrap: wrap; }
+.crm-editor { border-top: 1px solid var(--line); padding-top: 16px; scroll-margin-top: 92px; }
 .crm-editor > summary { cursor: pointer; color: var(--green); font-weight: 750; margin-bottom: 18px; }
 .crm-activity { list-style: none; padding: 0; margin: 20px 0 0; }
 .crm-activity > li { padding: 16px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

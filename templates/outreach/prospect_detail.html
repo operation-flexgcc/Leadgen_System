@@ -14,9 +14,9 @@
     </div>
     <div class="detail-actions">
         {% if prospect.escalation %}
-        <a class="button-secondary" href="{{ prospect.escalation.get_absolute_url }}">View executive handoff</a>
+        <a class="button-secondary" href="{{ prospect.escalation.get_absolute_url }}">View Account Executive handoff</a>
         {% elif can_edit_prospect %}
-        <a class="button" href="{% url 'crm_handoff' prospect.pk %}">Escalate to executive</a>
+        <a class="button" href="{% url 'crm_handoff' prospect.pk %}">Escalate to Account Executive</a>
         {% endif %}
         {% if can_claim_prospect %}
         <form method="post" action="{% url 'prospect_claim' prospect.pk %}">
@@ -39,11 +39,12 @@
             <dl class="info-grid">
                 <div><dt>Company ID</dt><dd><code>{{ prospect.company_id }}</code></dd></div>
                 <div><dt>Location</dt><dd>{{ prospect.location|default:"Not provided" }}</dd></div>
-                <div><dt>Assigned outreach user</dt><dd>{% if prospect.owner %}{{ prospect.owner.get_full_name|default:prospect.owner.email }}{% else %}<span class="muted">Unassigned role queue</span>{% endif %}</dd></div>
+                <div><dt>Business Development Rep (BDR)</dt><dd>{% if prospect.owner %}{{ prospect.owner.get_full_name|default:prospect.owner.email }}{% else %}<span class="muted">Unassigned role queue</span>{% endif %}</dd></div>
                 <div><dt>Consulting focus</dt><dd>{{ prospect.consulting_focus|default:"Not provided" }}</dd></div>
                 <div><dt>Client segment</dt><dd>{{ prospect.client_segment|default:"Not provided" }}</dd></div>
                 <div class="info-full"><dt>Eligibility evidence</dt><dd>{{ prospect.eligibility_evidence|default:"Not provided"|linebreaksbr }}</dd></div>
                 <div><dt>Is not eligible</dt><dd>{{ prospect.is_not_eligible|yesno:"Yes,No" }}</dd></div>
+                {% if prospect.first_contact_date %}<div><dt>First contact date</dt><dd>{{ prospect.first_contact_date|date }}</dd></div>{% endif %}
                 <div><dt>Contact</dt><dd>{{ prospect.contact_name|default:"Not provided" }}</dd></div>
                 <div><dt>Title</dt><dd>{{ prospect.contact_title|default:"Not provided" }}</dd></div>
                 <div><dt>Email</dt><dd>{% if prospect.contact_email %}<a href="mailto:{{ prospect.contact_email }}">{{ prospect.contact_email }}</a>{% else %}<span class="muted">Not provided</span>{% endif %}</dd></div>
@@ -78,7 +79,7 @@
                     <div class="timeline-number">{{ outreach.sequence_number }}</div>
                     <div class="timeline-content">
                         <div class="timeline-head">
-                            <div><strong>{{ outreach.get_activity_type_display }}</strong><span>{{ outreach.get_medium_display }} · {{ outreach.outreach_date|date:"j M Y" }}</span></div>
+                            <div><strong>{{ outreach.get_activity_type_display }}</strong><span>{{ outreach.get_medium_display }} · {{ outreach.outreach_date|date }}</span></div>
                             {% if can_edit_prospect %}<a href="{% url 'outreach_update' outreach.pk %}">Edit</a>{% endif %}
                         </div>
                         {% if outreach.response %}<p>{{ outreach.response|linebreaksbr }}</p>{% else %}<p class="muted">No response recorded.</p>{% endif %}
@@ -114,7 +115,7 @@
             <p class="eyebrow">Next action</p>
             {% if prospect.next_action %}
             <h2>{{ prospect.next_action }}</h2>
-            <div class="action-date {% if prospect.next_action_date < today %}text-danger{% endif %}">{{ prospect.next_action_date|date:"l, j F Y" }}</div>
+            <div class="action-date {% if prospect.next_action_date < today %}text-danger{% endif %}">{{ prospect.next_action_date|date }}</div>
             {% else %}
             <h2>No next action set</h2>
             {% if can_edit_prospect %}<a href="{% url 'prospect_update' prospect.pk %}">Add a next action →</a>{% elif can_claim_prospect %}<span class="muted">Claim this prospect to add an action.</span>{% endif %}
@@ -123,7 +124,7 @@
         {% if prospect.meeting_scheduled_at %}
         <section class="side-card meeting-card">
             <p class="eyebrow">Meeting</p>
-            <strong>{{ prospect.meeting_scheduled_at|date:"D, j M Y" }}</strong>
+            <strong>{{ prospect.meeting_scheduled_at|date }}</strong>
             <span>{{ prospect.meeting_scheduled_at|date:"g:i A" }} · {{ prospect.meeting_timezone }}</span>
             <span>{{ prospect.meeting_participants }}</span>
         </section>
@@ -144,7 +145,7 @@
             <p class="eyebrow">Comments</p>
             {% if prospect.comments %}<p>{{ prospect.comments|linebreaksbr }}</p>{% else %}<p class="muted">No comments yet.</p>{% endif %}
         </section>
-        <p class="record-meta">Created {{ prospect.created_at|date:"j M Y" }} · Updated {{ prospect.updated_at|timesince }} ago</p>
+        <p class="record-meta">Created {{ prospect.created_at|date }} · Updated {{ prospect.updated_at|date }}</p>
     </aside>
 </div>
 {% endblock %}
