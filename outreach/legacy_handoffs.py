@@ -113,6 +113,7 @@ def ensure_handoff(prospect, actor, *, historical=False, outreach=None):
         approved_by=actor if not historical and is_manager(actor) else None,
         approved_at=timezone.now() if not historical and is_manager(actor) else None,
     )
+    lead.set_default_follow_up()
     lead.full_clean()
     lead.save()
     CRMActivity.objects.create(

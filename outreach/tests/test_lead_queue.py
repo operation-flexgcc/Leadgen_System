@@ -1,13 +1,14 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
+from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.test import Client, TestCase
 from django.urls import reverse
-from django.utils import formats
+from django.utils import formats, timezone as localtime
 
 from outreach import crm
-from outreach.models import Escalation, Profile
+from outreach.models import Escalation, Outreach, Profile, Prospect
 from outreach.templatetags.lead_dates import activity_value, handoff_dates
 from outreach.tests.test_company_api import CompanyApiTestMixin
 
@@ -34,6 +35,131 @@ class LeadQueueTests(CompanyApiTestMixin, TestCase):
     def assert_rows(self, response, *expected):
         self.assertCountEqual([row.pk for row in response.context["page_obj"]], [row.pk for row in expected])
         self.assertEqual(response.context["summary"]["total"], len(expected))
+
+    def assert_order(self, sort, *expected, **params):
+        response = self.client.get(self.queue, {"sort": sort, **params})
+        self.assertEqual([row.pk for row in response.context["page_obj"]], [row.pk for row in expected])
+        self.assertEqual(response.context["filter_form"]["sort"].value(), sort or "next_action_date")
+        self.assertContains(response, 'aria-sort="descending"' if sort.startswith("-") else 'aria-sort="ascending"', count=1)
+        return response
+
+    def test_sort_menu_and_all_text_headings_use_displayed_values(self):
+        self.other.last_name = "Anderson"
+        self.other.save()
+        rep = self.make_user("amy@example.test", Profile.Role.INTERN, name="amy Agent")
+        second = self.submit("alpha", owner=self.other, rep=rep)
+        Escalation.objects.filter(pk=second.pk).update(status="following_up", next_action_owner=rep)
+        Prospect.objects.filter(pk=second.prospect_id).update(lead_source="referral")
+        Prospect.objects.filter(pk=self.lead.prospect_id).update(lead_source="inbound")
+        response = self.client.get(self.queue)
+        self.assertContains(response, '<th scope="col"', count=8)
+        self.assertEqual(len(response.context["filter_form"].fields["sort"].choices), 16)
+        self.assertContains(response, 'href="?sort=-next_action_date"')
+        for key in ("company", "salesperson", "assigned_to", "lead_source", "status", "next_owner"):
+            with self.subTest(key=key):
+                first, last = (self.lead, second) if key == "lead_source" else (second, self.lead)
+                self.assert_order(key, first, last, assigned_to="")
+                self.assert_order("-" + key, last, first, assigned_to="")
+        # "Sales intern" follows "Inside sales" even though their stored codes sort differently.
+        Prospect.objects.filter(pk=second.prospect_id).update(lead_source="inbound")
+        self.assert_order("lead_source", self.lead, second, assigned_to="")
+        self.assert_order("-lead_source", second, self.lead, assigned_to="")
+        Escalation.objects.filter(pk=second.pk).update(status="converted")
+        self.assert_order("status", second, self.lead, assigned_to="")
+        self.assert_rows(self.client.get(self.queue, {"sort": "assigned_to__password"}))
+
+    def test_next_action_dates_sort_chronologically_and_undated_last(self):
+        old = self.submit("Old")
+        later = self.submit("Later")
+        converted = self.submit("Pipeline")
+        for lead, due in [(old, "2026-12-28"), (later, "2027-01-01"), (converted, "2026-01-01")]:
+            Escalation.objects.filter(pk=lead.pk).update(next_action="Call", next_action_date=due)
+        Escalation.objects.filter(pk=converted.pk).update(status="converted")
+        self.assert_order("", old, later, converted, self.lead)
+        self.assert_order("next_action_date", old, later, converted, self.lead)
+        self.assert_order("-next_action_date", later, old, converted, self.lead)
+
+    def test_outreach_shows_latest_or_first_match_without_duplicating_or_hiding_leads(self):
+        other = self.submit("Second")
+        missing = self.submit("Missing")
+        for lead, seq, event, day in [
+            (self.lead, 1, "connection_request", 9), (self.lead, 2, "connection_request", 7),
+            (self.lead, 3, "connection_accepted", 10), (self.lead, 4, "inbound_response", 10),
+            (other, 1, "connection_request", 8),
+        ]:
+            Outreach.objects.create(prospect=lead.prospect, sequence_number=seq, activity_type=event,
+                                    outreach_date=date(2026, 12, day), medium="linkedin", recorded_by=self.bdr)
+        response = self.assert_order("-outreach_date", self.lead, other, missing)
+        rows = list(response.context["page_obj"])
+        self.assertEqual((rows[0].outreach_label, rows[0].outreach_date), ("Prospect response", date(2026, 12, 10)))
+        self.assertIsNone(rows[-1].outreach_date)
+        self.assertContains(response, '<td>Not recorded</td>')
+        self.assertEqual(response.context["summary"]["total"], 3)
+        request = {"outreach_event": "connection_request"}
+        response = self.assert_order("outreach_date", self.lead, other, missing, **request)
+        self.assertContains(response, '<time datetime="2026-12-07">07 Dec, 2026</time>')
+        self.assert_order("-outreach_date", other, self.lead, missing, **request)
+        response = self.assert_order("outreach_date", self.lead, missing, other, outreach_event="connection_accepted")
+        self.assertContains(response, '<time datetime="2026-12-10">10 Dec, 2026</time>')
+        self.assertEqual(Outreach.objects.count(), 5)
+        self.assert_rows(self.client.get(self.queue, {"outreach_event": "bad"}))
+
+    def test_sort_applies_before_pagination_and_survives_round_trip(self):
+        for i in range(25):
+            self.submit(f"North {i:02}")
+        self.submit("South")
+        pairs = [("search", "North"), ("status", "new"), ("status", "following_up"),
+                 ("outreach_event", "connection_request"), ("sort", "-company"), ("page", "2")]
+        url = reverse("crm_lead_list", query=pairs)
+        response = self.client.get(url)
+        self.assertEqual(response.context["summary"]["total"], 26)
+        self.assertEqual(list(response.context["page_obj"]), [self.lead])
+        self.assertContains(response, 'href="?search=North&amp;status=new&amp;status=following_up&amp;outreach_event=connection_request&amp;sort=company"')
+        detail = reverse("crm_lead_detail", args=[self.lead.pk], query=pairs)
+        self.assertContains(response, escape(detail))
+        self.assertContains(self.client.get(detail), escape(url))
+
+    def test_autoapproval_approval_and_reopening_set_editable_dates_only_once(self):
+        self.assertEqual((self.lead.next_action, self.lead.next_action_date), ("", None))
+        automatic = self.submit("Manager", rep=self.manager)
+        self.assertEqual(automatic.next_action_date, localtime.localdate() + timedelta(days=7))
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 17)):
+            _, approved = crm.approve_lead(self.manager, self.lead.pk, {"version": 1})
+        self.assertEqual(approved.next_action, "Follow up with prospect")
+        self.assertEqual(approved.next_action_date, date(2026, 12, 24))
+        self.assertEqual(approved.activities.get(kind="approved").changes["next_action_date"]["after"], "2026-12-24")
+        row = self.client.get(self.queue, {"search": "North"}).context["page_obj"][0]
+        self.assertEqual(row.next_owner_id, self.ae.pk)
+        for action, due in [("", ""), ("Call", ""), ("", "2026-12-23")]:
+            form, saved = crm.update_lead(self.ae, approved.pk, {
+                "version": 2, "status": "new", "next_action": action, "next_action_date": due,
+            })
+            self.assertIsNone(saved)
+            self.assertTrue(form.errors)
+        form, saved = crm.update_lead(self.ae, approved.pk, {
+            "version": 2, "status": "new", "next_action": "Call", "next_action_date": "02 Nov, 2026",
+        })
+        self.assertIsNotNone(saved, form.errors)
+        _, edited = crm.update_lead(self.ae, approved.pk, {"version": 3, "status": "following_up"})
+        self.assertEqual((edited.next_action, edited.next_action_date), ("Call", date(2026, 11, 2)))
+        _, dead = crm.mark_dead(self.ae, approved.pk, {"version": 4})
+        self.assertIsNone(dead.next_action_date)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 28)):
+            _, reopened = crm.update_lead(self.ae, approved.pk, {"version": 5, "status": "new"})
+        self.assertEqual(reopened.next_action_date, date(2027, 1, 4))
+        self.assertEqual(reopened.next_action, "Follow up with prospect")
+
+    def test_approval_respects_existing_work_and_dead_status(self):
+        Escalation.objects.filter(pk=self.lead.pk).update(
+            next_action="Call", next_action_date="2025-01-01", next_action_owner=self.bdr,
+        )
+        _, lead = crm.approve_lead(self.manager, self.lead.pk, {"version": 1})
+        self.assertEqual((lead.next_action, lead.next_action_date, lead.next_action_owner),
+                         ("Call", date(2025, 1, 1), self.bdr))
+        pending = self.submit("Pending")
+        crm.mark_dead(self.ae, pending.pk, {"version": 1})
+        _, dead = crm.approve_lead(self.manager, pending.pk, {"version": 2})
+        self.assertEqual((dead.next_action, dead.next_action_date), ("", None))
 
     def test_dashboard_defaults_by_active_role_and_all_reps(self):
         linkedin = self.make_user("linkedin@example.test", Profile.Role.LINKEDIN_OUTREACH)

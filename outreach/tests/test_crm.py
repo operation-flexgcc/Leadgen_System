@@ -57,7 +57,9 @@ class CRMTests(CompanyApiTestMixin, TestCase):
         )
         self.assertIsNotNone(lead, form.errors)
         # Follow-up tests use an approved fixture; approval is tested separately.
-        Escalation.objects.filter(pk=lead.pk).update(approval_status="approved")
+        Escalation.objects.filter(pk=lead.pk).update(
+            approval_status="approved", next_action="Schedule discovery", next_action_date=timezone.localdate(),
+        )
         lead.refresh_from_db()
         return lead
 
@@ -235,7 +237,7 @@ class CRMTests(CompanyApiTestMixin, TestCase):
     def test_followup_validation_and_timezone(self):
         lead = self.handoff()
         cases = [
-            ("next_action_date", {"next_action": "Call"}),
+            ("next_action_date", {"next_action": "Call", "next_action_date": ""}),
             ("discovery_outcome", {"status": "discovery_completed"}),
             ("discovery_at", {"status": "discovery_scheduled"}),
             ("discovery_timezone", {"discovery_timezone": "Invalid/City"}),
@@ -784,7 +786,9 @@ class CRMConcurrencyTests(CompanyApiTestMixin, TransactionTestCase):
 
     def test_concurrent_updates_accept_only_one_version(self):
         lead_id = self.handoff()
-        Escalation.objects.filter(pk=lead_id).update(approval_status="approved")
+        Escalation.objects.filter(pk=lead_id).update(
+            approval_status="approved", next_action="Call", next_action_date=timezone.localdate(),
+        )
 
         def update():
             _, saved = crm.update_lead(

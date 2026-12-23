@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
-from . import crm
+from . import crm, lead_queue
 from .crm_forms import (
     CRMFilterForm,
     DeadLeadForm,
@@ -105,6 +105,8 @@ def filtered_records(rows, params, pipeline=False, *, browser_user=None):
     queue = browser_user is not None and not pipeline
     if queue:
         params = params.copy()
+        if not params.get("sort"):
+            params["sort"] = lead_queue.DEFAULT_SORT
         if is_account_executive(browser_user):
             params.setdefault("assigned_to", str(browser_user.pk))
         if "status" not in params and "status_filter" not in params:
@@ -226,11 +228,17 @@ def list_context(request, rows, pipeline=False):
     }
     query = request.GET.copy()
     query.pop("page", None)
+    if pipeline:
+        rows = ordered_records(rows, form)
+    else:
+        options = form.cleaned_data if form.is_valid() else {}
+        sort = options.get("sort") or lead_queue.DEFAULT_SORT
+        rows = lead_queue.with_outreach(rows, options.get("outreach_event"))
+        rows = lead_queue.ordered_leads(rows, sort)
     context = {
         "filter_form": form,
-        "page_obj": Paginator(
-            ordered_records(rows, form), 25
-        ).get_page(request.GET.get("page")),
+        "page_obj": Paginator(rows, 25).get_page(request.GET.get("page")),
+        "headings": [] if pipeline else lead_queue.headings(sort),
         "summary": summary,
         "query_string": query.urlencode(),
         "pipeline": pipeline,

@@ -389,6 +389,16 @@ textarea.form-control { resize: vertical; }
 .crm-readonly { padding: 14px 18px; background: var(--green-soft); border-radius: 10px; }
 .crm-filters .filter-sort { display: flex; gap: 10px; align-items: center; margin-right: auto; }
 .crm-filters .filter-sort label { white-space: nowrap; margin: 0; }
+.crm-filters .filter-sort select { min-width: 0; }
+.lead-queue th, .lead-queue td { padding-inline: 12px; }
+.lead-queue th a { display: flex; align-items: center; gap: 5px; color: inherit; }
+.lead-queue th a:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+.lead-queue th span { font-size: .95rem; letter-spacing: 0; }
+.lead-queue th[aria-sort], .lead-queue th a:hover { color: var(--green-dark); }
+.lead-queue th[aria-sort] { background: var(--green-soft); }
+.lead-queue td:first-child a { display: block; min-width: 130px; }
+.lead-queue time { white-space: nowrap; }
+.lead-queue td:last-child .cell-secondary { max-width: 155px; white-space: normal; }
 .crm-shell .detail-actions { flex-wrap: wrap; }
 .crm-editor { border-top: 1px solid var(--line); padding-top: 16px; scroll-margin-top: 92px; }
 .crm-editor > summary { cursor: pointer; color: var(--green); font-weight: 750; margin-bottom: 18px; }
@@ -399,6 +409,8 @@ textarea.form-control { resize: vertical; }
 .crm-activity dd { margin: 3px 0 12px; font-size: .8rem; }
 
 @media (max-width: 1100px) {
+    .crm-filters .filter-sort { display: block; flex: 1 1 260px; }
+    .crm-filters .filter-sort label { display: block; margin-bottom: 6px; }
     .metric-grid { grid-template-columns: repeat(2, 1fr); }
     .user-metrics { grid-template-columns: repeat(2, 1fr); }
     .filter-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }

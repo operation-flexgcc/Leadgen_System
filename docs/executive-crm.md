@@ -13,6 +13,13 @@ This update adds executive discovery and sales tracking while preserving existin
 
 Screens and form inputs display dates as **07 Nov, 2026**. Date and time fields retain their meeting time zones. API and export formats stay unchanged.
 
+### Working with escalated leads
+
+- Click any column heading to sort the entire filtered list. Click again to reverse the arrow, or choose the same order in **Sort by** and apply filters. **Next action** starts with the earliest due date. Undated entries come last in either direction. Opening a lead and returning keeps your filters, order and page.
+- **Outreach date** normally shows the latest event and date. Choose an **Outreach event** and apply filters to see its first recorded date per lead. For example, switch between LinkedIn connection request and LinkedIn connection accepted. **Not recorded** means the history has no matching event.
+- On approval or reopening of an approved lead, if both the action and date are blank, the assigned executive gets **Follow up with prospect** due seven calendar days later. You can change the action and date but must keep both filled while the approved lead is open. Other edits leave the deadline alone. Dead leads have no active follow-up. Converted leads use their opportunity instead.
+- Migration `0019` applies the same rule once to existing approved open leads with neither field set, using the deployment date as the starting day. It preserves scheduled work, including overdue tasks, and records the number scheduled in the deployment log.
+
 Both lists provide company/contact search, executive and channel filters, escalation date ranges, status/stage and action-date filters. Pipeline also filters expected close dates. Active deal values are totaled separately by currency; no exchange-rate conversion or combined currency total is implied. Summary counts reflect the current filters. Activity is paginated without truncating history; comments and before/after changes are append-only in the application.
 
 ## Multiple roles and sign-in

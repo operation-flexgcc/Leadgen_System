@@ -1,6 +1,54 @@
+from datetime import date, timedelta
+
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
+from django.utils import timezone
+
+
+class FollowUpMigrationTests(TransactionTestCase):
+    def test_only_approved_open_leads_with_neither_field_get_a_deadline(self):
+        previous = ("outreach", "0018_account_executive_label")
+        current = ("outreach", "0019_schedule_open_lead_follow_ups")
+        executor = MigrationExecutor(connection)
+        try:
+            executor.migrate([previous])
+            apps = executor.loader.project_state([previous]).apps
+            owner = apps.get_model("auth", "User").objects.create(username="owner")
+            prospect = apps.get_model("outreach", "Prospect")
+            company = apps.get_model("outreach", "CompanyIdentity")
+            lead = apps.get_model("outreach", "Escalation")
+
+            def create(name, **fields):
+                record = prospect.objects.create(
+                    company=company.objects.create(key=name), company_name=name, created_by=owner,
+                )
+                return lead.objects.create(prospect=record, assigned_to=owner, **fields)
+
+            eligible = [create(status, status=status, historical=True, next_action="  ") for status in
+                        ["new", "following_up", "discovery_scheduled", "discovery_completed"]]
+            overdue = date(2025, 1, 1)
+            untouched = [
+                create("Pending", approval_status="pending"),
+                create("Dead", status="dropped"),
+                create("Converted", status="converted"),
+                create("Overdue", next_action="Call", next_action_date=overdue, next_action_owner=owner),
+                create("Date only", next_action_date=overdue),
+                create("Action only", next_action="Call"),
+            ]
+            before = list(lead.objects.filter(pk__in=[row.pk for row in untouched]).order_by("pk").values())
+            MigrationExecutor(connection).migrate([current])
+            for row in eligible:
+                row.refresh_from_db()
+                self.assertEqual(row.next_action, "Follow up with prospect")
+                self.assertEqual(row.next_action_date, timezone.localdate() + timedelta(days=7))
+                self.assertEqual(row.version, 2)
+                self.assertIsNone(row.next_action_owner_id)
+                self.assertEqual(row.assigned_to_id, owner.pk)
+            self.assertEqual(before, list(lead.objects.filter(pk__in=[row.pk for row in untouched]).order_by("pk").values()))
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 class PasswordProvisionMigrationTests(TransactionTestCase):

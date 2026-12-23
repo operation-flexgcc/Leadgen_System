@@ -125,6 +125,7 @@ def create_handoff(prospect, user, data, historical=False):
         approved_by=user if not historical and is_manager(user) else None,
         approved_at=timezone.now() if not historical and is_manager(user) else None,
     )
+    lead.set_default_follow_up()
     lead.full_clean()
     lead.save()
     activity(
@@ -180,12 +181,18 @@ def approve_lead(user, lead_id, data):
         return form, None
     if lead.approval_status == Escalation.Approval.APPROVED:
         return form, lead
+    before = snapshot(lead, ["next_action", "next_action_date", "next_action_owner_id"])
     lead.approval_status = Escalation.Approval.APPROVED
     lead.approved_by = user
     lead.approved_at = timezone.now()
+    lead.set_default_follow_up()
     lead.version += 1
-    lead.save(update_fields=["approval_status", "approved_by", "approved_at", "version", "updated_at"])
-    activity(lead, user, "approved", "Manager approved the lead for Account Executive follow-up.")
+    lead.save(update_fields=[
+        "approval_status", "approved_by", "approved_at", "version", "updated_at",
+        "next_action", "next_action_date", "next_action_owner",
+    ])
+    activity(lead, user, "approved", "Manager approved the lead for Account Executive follow-up.",
+             before, snapshot(lead, before))
     return form, lead
 
 
@@ -294,6 +301,8 @@ def update_lead(user, lead_id, data):
     if not form.is_valid() or not version_matches(form, lead):
         return form, None
     lead = form.save(commit=False)
+    if before["status"] == Escalation.Status.DROPPED:
+        lead.set_default_follow_up()
     if form.status_only and lead.status == Escalation.Status.DROPPED:
         # Pending status forms deliberately omit the follow-up fields.
         lead.next_action = ""

@@ -1,5 +1,6 @@
 """Executive handoffs are separate from the original outreach ownership/history."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -7,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.urls import reverse
+from django.utils import timezone
 
 
 class Escalation(models.Model):
@@ -63,6 +65,19 @@ class Escalation(models.Model):
     class Meta:
         ordering = ["-created_at", "-pk"]
         indexes = [models.Index(fields=["assigned_to", "status"])]
+
+    def set_default_follow_up(self):
+        """Called on approval or reopening only. Never move an existing due date."""
+        if (
+            self.approval_status == self.Approval.APPROVED
+            and self.status not in (self.Status.DROPPED, self.Status.CONVERTED)
+            and not self.next_action.strip()
+            and self.next_action_date is None
+        ):
+            self.next_action = "Follow up with prospect"
+            self.next_action_date = timezone.localdate() + timedelta(days=7)
+            # No override means that the assigned Account Executive owns the task.
+            self.next_action_owner = None
 
     def clean(self):
         from .models import Profile

@@ -7,7 +7,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .forms import DateInput, DateTimeLocalInput
-from .models import Escalation, FounderCAEAssignment, Opportunity, Profile, Prospect
+from .lead_queue import sort_choices
+from .models import Escalation, FounderCAEAssignment, Opportunity, Outreach, Profile, Prospect
 from .permissions import active_role, is_manager, role_membership_query
 
 
@@ -221,6 +222,12 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
             if v != Escalation.Status.CONVERTED
         ]
         self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
+        if self.instance.approval_status == Escalation.Approval.APPROVED:
+            self.fields["next_action_date"].help_text = (
+                "When reopening, leave both fields blank to schedule a follow-up in seven days."
+                if self.instance.status == Escalation.Status.DROPPED
+                else "Open leads require both a next action and a due date."
+            )
         if is_manager(user):
             self.fields["assigned_to"] = ExecutiveChoice(
                 queryset=executives(),
@@ -252,6 +259,18 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
                     data.pop(name, None)
         elif data.get("status") == Escalation.Status.DROPPED:
             data.update(next_action="", next_action_date=None, next_action_owner=None)
+        else:
+            # A partial status or reassignment submission must not reset the schedule.
+            for name in ("next_action", "next_action_date", "next_action_owner"):
+                if name not in self.data:
+                    data[name] = getattr(self.instance, name)
+            if (
+                self.instance.approval_status == Escalation.Approval.APPROVED
+                and self.instance.status != Escalation.Status.DROPPED
+                and not data.get("next_action")
+                and not data.get("next_action_date")
+            ):
+                self.add_error("next_action", "Keep a next action and due date for an approved, open lead.")
         tz_name = data.get("discovery_timezone", "").strip()
         if tz_name:
             try:
@@ -445,6 +464,12 @@ class CRMFilterForm(forms.Form):
                 label="Stage" if pipeline else "Status", required=False,
                 choices=[("", "All stages" if pipeline else "All statuses"),
                          *(Opportunity.Stage.choices if pipeline else Escalation.Status.choices)],
+            )
+        else:
+            self.fields["sort"].choices = list(sort_choices())
+            self.fields["outreach_event"] = forms.ChoiceField(
+                required=False, label="Outreach event",
+                choices=[("", "Latest activity"), *Outreach.ActivityType.choices],
             )
         if not pipeline:
             self.fields.pop("close_from")

@@ -204,6 +204,8 @@ class LegacyHandoffTests(CompanyApiTestMixin, TestCase):
         self.assertTrue(lead.historical)
         self.assertIsNone(lead.escalated_at)
         self.assertIsNone(lead.escalated_by)
+        self.assertEqual(lead.next_action, "Follow up with prospect")
+        self.assertEqual(lead.next_action_date, timezone.localdate() + timedelta(days=7))
         self.assertEqual(lead.activities.get().actor, self.admin)
         self.prospect.refresh_from_db()
         self.assertEqual(model_to_dict(self.prospect), before)

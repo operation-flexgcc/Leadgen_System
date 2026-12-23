@@ -30,20 +30,34 @@
             {{ field }}
             {% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
         </fieldset>
-        {% elif field.name != 'sort' %}
+        {% elif field.name != 'sort' and field.name != 'outreach_event' %}
         <div class="field">{% include 'outreach/field.html' with field=field %}</div>
         {% endif %}
         {% endfor %}
     </div>
     <div class="form-actions">
         <div class="field filter-sort">{% include 'outreach/field.html' with field=filter_form.sort %}</div>
+        {% if not pipeline %}<div class="field filter-sort">{% include 'outreach/field.html' with field=filter_form.outreach_event %}</div>{% endif %}
         <button class="button button-small" type="submit">Apply filters</button>
         <a href="{% if pipeline %}{% url 'crm_opportunity_list' %}{% else %}{% url 'crm_lead_list' %}{% endif %}">Clear filters</a>
     </div>
+    {% if not pipeline %}<small class="help-text">Choose an outreach event to see its first recorded date for each lead. Latest activity shows the most recent event.</small>{% endif %}
 </form>
 <section class="panel">
-    <div class="table-wrap"><table>
-    <thead><tr><th>{% if pipeline %}Opportunity{% else %}Company{% endif %}</th><th>BDR</th><th>Account Executive</th><th>Lead source / channel</th><th>{% if pipeline %}Stage / value{% else %}Status{% endif %}</th><th>Next-step owner</th><th>Next action</th>{% if pipeline %}<th>Expected close</th>{% endif %}</tr></thead>
+    <div class="table-wrap"><table{% if not pipeline %} class="lead-queue"{% endif %}>
+    <thead><tr>
+        {% if pipeline %}
+        <th>Opportunity</th><th>BDR</th><th>Account Executive</th><th>Lead source / channel</th><th>Stage / value</th><th>Next-step owner</th><th>Next action</th><th>Expected close</th>
+        {% else %}
+        {% for column in headings %}
+        <th scope="col"{% if column.active %} aria-sort="{% if column.descending %}descending{% else %}ascending{% endif %}"{% endif %}>
+            <a href="{% querystring sort=column.next_sort page=None %}" title="Sort {{ column.label }} {% if column.active and not column.descending %}descending{% else %}ascending{% endif %}">
+                {{ column.label }} <span aria-hidden="true">{% if column.descending %}↓{% elif column.active %}↑{% else %}↕{% endif %}</span>
+            </a>
+        </th>
+        {% endfor %}
+        {% endif %}
+    </tr></thead>
     <tbody>{% for record in page_obj %}<tr>
         <td><a href="{{ record.get_absolute_url }}{% querystring %}"><strong>{% if pipeline %}{{ record.name }}{% else %}{{ record.prospect.company_name }}{% endif %}</strong></a><span class="cell-secondary">{% if pipeline %}{{ record.escalation.prospect.company_name }} · {{ record.escalation.prospect.contact_name }}{% else %}{{ record.prospect.contact_name }}{% endif %}</span></td>
         <td>{{ record.salesperson_name|default:record.salesperson_email }}</td>
@@ -58,8 +72,12 @@
         {% endif %}
         <td>{{ record.next_owner_name|default:record.next_owner_email }}</td>
         <td>{% if not pipeline and record.status == 'converted' %}Managed in sales pipeline{% elif not pipeline and record.status == 'dropped' %}No active follow-up{% else %}{{ record.next_action|default:'Not set' }}<span class="cell-secondary">{{ record.next_action_date|date|default:'—' }}</span>{% endif %}</td>
-        {% if pipeline %}<td>{{ record.expected_close_date|date|default:'Not set' }}</td>{% endif %}
-    </tr>{% empty %}<tr><td colspan="{% if pipeline %}8{% else %}7{% endif %}"><div class="empty-inline">No records match these filters. {% if current_user_is_submitter %}<a href="{% url 'crm_submit' %}">Submit a ready lead</a> to get started.{% endif %}</div></td></tr>{% endfor %}</tbody>
+        {% if pipeline %}
+        <td>{{ record.expected_close_date|date|default:'Not set' }}</td>
+        {% else %}
+        <td>{% if record.outreach_date %}<time datetime="{{ record.outreach_date|date:'Y-m-d' }}">{{ record.outreach_date|date }}</time><span class="cell-secondary">{{ record.outreach_label }}</span>{% else %}Not recorded{% endif %}</td>
+        {% endif %}
+    </tr>{% empty %}<tr><td colspan="8"><div class="empty-inline">No records match these filters. {% if current_user_is_submitter %}<a href="{% url 'crm_submit' %}">Submit a ready lead</a> to get started.{% endif %}</div></td></tr>{% endfor %}</tbody>
     </table></div>
 </section>
 {% include 'crm/pagination.html' %}
