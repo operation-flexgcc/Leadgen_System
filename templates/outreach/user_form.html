@@ -23,11 +23,13 @@
                 <small class="help-text">{{ form.roles.help_text }}</small>
                 {% for error in form.roles.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
             </fieldset>
+            <div class="field field-full">{% include "outreach/field.html" with field=form.reports_to %}</div>
         </div>
         <div class="role-explainer">
             <p><strong>Sales intern / Inside sales:</strong> submits qualified leads to an Account Executive and views their own handoffs.</p>
             <p><strong>LinkedIn outreach:</strong> operates one founder account per prospect and escalates substantive replies.</p>
-            <p><strong>Account Executive:</strong> views the CRM and manages discovery and sales for assigned leads.</p>
+            <p><strong>Account Executive:</strong> manages assigned leads. Choosing a Sales Manager limits CRM visibility to that team. Leaving Reports to blank gives access to the shared CRM.</p>
+            <p><strong>Sales Manager</strong> can receive handoffs, manage personal leads, review direct reports’ outreach and manage the team pipeline. Select this role alone for team-only access.</p>
             <p><strong>Manager:</strong> sees and updates all outreach and CRM records, and reassigns Account Executives.</p>
             <p><strong>System admin:</strong> has manager visibility and controls user access.</p>
             <p><strong>AI user:</strong> has organization-wide admin visibility with read-only website and API access.</p>

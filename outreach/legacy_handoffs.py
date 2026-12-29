@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import CRMActivity, Escalation, FounderCAEAssignment, Outreach, Prospect
-from .permissions import is_system_admin, is_manager
+from .permissions import is_system_admin, is_manager, is_sales_manager, team_id, team_members
 
 
 ESCALATION_ACTIVITIES = (
@@ -85,6 +85,10 @@ def ensure_handoff(prospect, actor, *, historical=False, outreach=None):
         return None, False
     validate_legacy_handoff(prospect)
     executive = recipient(prospect, lock=True)
+    manager_id = team_id(actor)
+    if manager_id and not team_members(manager_id).filter(pk=executive.pk).exists():
+        raise ValidationError("The founder route is outside your team. Choose a team executive for this handoff.")
+    auto_approve = not historical and (is_manager(actor) or is_sales_manager(actor))
     escalated_by, escalated_at = actor, timezone.now()
     evidence = outreach
     if historical:
@@ -109,9 +113,9 @@ def ensure_handoff(prospect, actor, *, historical=False, outreach=None):
         escalated_at=escalated_at, context=context,
         next_action=prospect.next_action, next_action_date=prospect.next_action_date,
         next_action_owner=prospect.next_action_owner,
-        approval_status=Escalation.Approval.APPROVED if historical or is_manager(actor) else Escalation.Approval.PENDING,
-        approved_by=actor if not historical and is_manager(actor) else None,
-        approved_at=timezone.now() if not historical and is_manager(actor) else None,
+        approval_status=Escalation.Approval.APPROVED if historical or auto_approve else Escalation.Approval.PENDING,
+        approved_by=actor if auto_approve else None,
+        approved_at=timezone.now() if auto_approve else None,
     )
     lead.set_default_follow_up()
     lead.full_clean()

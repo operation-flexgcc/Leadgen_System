@@ -17,11 +17,18 @@ class Profile(models.Model):
         INSIDE_SALES = "inside_sales", "Inside sales"
         LINKEDIN_OUTREACH = "linkedin_outreach", "LinkedIn outreach"
         ACCOUNT_EXECUTIVE = "account_executive", "Account Executive"
+        SALES_MANAGER = "sales_manager", "Sales Manager"
         MANAGER = "manager", "Manager"
         SYSTEM_ADMIN = "system_admin", "System admin"
         AI_USER = "ai_user", "AI user"
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
+    reports_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="direct_reports", verbose_name="Reports to",
+    )
+    EXECUTIVE_ROLES = (Role.ACCOUNT_EXECUTIVE, Role.SALES_MANAGER)
+    REPORT_ROLES = (Role.INTERN, Role.INSIDE_SALES, Role.LINKEDIN_OUTREACH, Role.ACCOUNT_EXECUTIVE)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.INTERN, db_index=True)
     password_provisioned_by_admin = models.BooleanField(default=False, editable=False)
 
@@ -46,11 +53,46 @@ class Profile(models.Model):
     def has_role(self, role):
         return role in self.assigned_roles
 
+    @property
+    def can_receive_leads(self):
+        return bool(set(self.assigned_roles).intersection(self.EXECUTIVE_ROLES))
+
+    def can_own_prospect(self, workstream):
+        # Manager submissions use the existing inside-sales channel.
+        roles = self.assigned_roles
+        return workstream in roles or (
+            self.Role.SALES_MANAGER in roles and workstream == self.Role.INSIDE_SALES
+        )
+
+    def validate_team(self, roles, manager):
+        if manager is not None:
+            if self.user_id == manager.pk or self.Role.SALES_MANAGER in roles:
+                raise ValidationError("A Sales Manager cannot report to themselves or another Sales Manager.")
+            if not set(roles).intersection(self.REPORT_ROLES):
+                raise ValidationError("Choose an outreach or Account Executive role for a direct report.")
+            if not manager.is_active or not hasattr(manager, "profile") or not manager.profile.has_role(self.Role.SALES_MANAGER):
+                raise ValidationError("Choose an active Sales Manager.")
+        if self.user_id and self.Role.SALES_MANAGER not in roles and self.user.direct_reports.exists():
+            raise ValidationError("Reassign direct reports before removing the Sales Manager role.")
+        if (
+            self.pk and self.Role.SALES_MANAGER not in roles and self.Role.INSIDE_SALES not in roles
+            and self.has_role(self.Role.SALES_MANAGER)
+            and self.user.prospects.filter(workstream=self.Role.INSIDE_SALES).exists()
+        ):
+            raise ValidationError("Reassign this Sales Manager’s inside-sales prospects before removing the role.")
+
+    def clean(self):
+        roles = [self.role]
+        if self.pk:
+            roles.extend(self.additional_roles.values_list("role", flat=True))
+        self.validate_team(roles, self.reports_to)
+
     @transaction.atomic
     def set_roles(self, roles):
         roles = list(dict.fromkeys(roles))
         if not roles or any(role not in self.Role.values for role in roles):
             raise ValidationError("Choose at least one valid user role.")
+        self.validate_team(roles, self.reports_to)
         if self.role not in roles:
             self.role = roles[0]
         self.save(update_fields=["role"])
@@ -94,7 +136,7 @@ class FounderCAEAssignment(models.Model):
             raise ValidationError({"founder_account": "Choose a recognized founder account."})
         if self.executive_id and (
             not self.executive.is_active
-            or not self.executive.profile.has_role(Profile.Role.ACCOUNT_EXECUTIVE)
+            or not self.executive.profile.can_receive_leads
         ):
             raise ValidationError({"executive": "Choose an active Account Executive."})
 
@@ -271,12 +313,10 @@ class Prospect(models.Model):
         errors = {}
         if self.owner_id:
             try:
-                owner_roles = self.owner.profile.assigned_roles
+                eligible = self.owner.profile.can_own_prospect(self.workstream)
             except Profile.DoesNotExist:
-                owner_roles = []
-            if not set(owner_roles).intersection(self.Workstream.values):
-                errors["owner"] = "Assign this prospect to a sales intern, inside-sales user, or LinkedIn-outreach user."
-            elif self.workstream not in owner_roles:
+                eligible = False
+            if not eligible:
                 errors["owner"] = "The assigned user's class must match the selected workstream."
         if self.status == self.Status.MEETING_SCHEDULED:
             if not self.meeting_scheduled_at:

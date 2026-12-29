@@ -14,7 +14,7 @@
     </div>
     <div class="detail-actions">
         {% if prospect.escalation %}
-        <a class="button-secondary" href="{{ prospect.escalation.get_absolute_url }}">View Account Executive handoff</a>
+        {% if can_open_handoff %}<a class="button-secondary" href="{{ prospect.escalation.get_absolute_url }}">View Account Executive handoff</a>{% endif %}
         {% elif can_edit_prospect %}
         <a class="button" href="{% url 'crm_handoff' prospect.pk %}">Escalate to Account Executive</a>
         {% endif %}
@@ -104,7 +104,7 @@
             </div>
             {% elif not outreaches %}
             <div class="empty-inline"><p>No outreach recorded yet.</p></div>
-            {% else %}
+            {% elif outreaches|length >= 5 %}
             <div class="limit-notice">Maximum of five outreaches recorded.</div>
             {% endif %}
         </section>

@@ -7,6 +7,7 @@ urlpatterns = [
     path("", views.home, name="home"),
     path("choose-role/", views.choose_role, name="choose_role"),
     path("dashboard/", views.dashboard, name="dashboard"),
+    path("dashboard/activity/", views.team_activity, name="team_activity"),
     path("outreach-history/", views.dashboard, {"history": True}, name="outreach_history"),
     path("crm/leads/", crm_views.lead_list, name="crm_lead_list"),
     path("api-access/crm/", crm_views.api_guide, name="crm_api_guide"),

@@ -1,12 +1,12 @@
 # FlexGCC Outreach 3
 
-FlexGCC Outreach is a Google-authenticated outreach and sales CRM for sales interns, inside sales, LinkedIn operators, Account Executives, managers, system administrators, and read-only AI users.
+FlexGCC Outreach is a Google-authenticated outreach and sales CRM for sales interns, inside sales, LinkedIn operators, Account Executives, Sales Managers, managers, system administrators, and read-only AI users.
 
 Each person may have multiple roles assigned in **Users**. Multi-role users choose a role after each login and can use **Switch role** later; only the selected role's permissions apply. Single-role users enter their workspace directly. Existing accounts retain their original role. See [multiple-role behavior and deployment notes](docs/executive-crm.md#multiple-roles-and-sign-in).
 
 ## Executive CRM update
 
-Sales interns and inside sales submit a short lead form only when ready for executive follow-up. LinkedIn operators keep their existing workflow and explicitly escalate a responding prospect to a selected executive. Executive ownership is separate from the original outreach owner. Account Executives start with their own leads across all Business Development Reps (BDRs). The shared queue remains available. The assigned Account Executive can update status even before manager approval. See [the CRM rollout and operating guide](docs/executive-crm.md) for migration, permissions, validation, API contracts and release checks. In-app API documentation is available at `/api-access/crm/`.
+Sales interns and inside sales submit a short lead form only when ready for executive follow-up. LinkedIn operators keep their existing workflow and explicitly escalate a responding prospect to a selected executive. Executive ownership is separate from the original outreach owner. Account Executives start with their own leads across all Business Development Reps (BDRs). Executives assigned to a Sales Manager see only their team’s CRM. The assigned Account Executive can update status even before manager approval. See [the CRM rollout and operating guide](docs/executive-crm.md) for migration, permissions, validation, API contracts and release checks. In-app API documentation is available at `/api-access/crm/`.
 
 ## Handover documents
 
@@ -33,14 +33,15 @@ The canonical source and production release repository is [operation-flexgcc/Lea
 - Rotating API credentials, audited company-detail updates, and atomic prospect claiming by company ID.
 - Auditable bulk prospect ingestion from three-column CSV files, with row-level validation, duplicate reporting, recent-batch history, and safe batch rollback.
 - Email-and-password or Google OAuth login for individually preprovisioned accounts; optional Google-domain restriction.
-- Seven extensible user classes:
+- Eight user roles are available.
 
 | Class | Access |
 |---|---|
 | Sales intern | Submits ready leads to an executive; reads own handoffs and retains outreach history |
 | Inside sales | Submits ready leads to an executive; reads own handoffs and retains outreach history |
 | LinkedIn outreach | Operates one founder account per prospect and sees assigned prospects plus its unassigned role queue |
-| Account Executive | Opens on assigned leads, can view the shared queue and can only update assigned records |
+| Account Executive | Opens on assigned leads and can update assigned records. Sees the team queue when reporting to a Sales Manager and the shared queue otherwise. |
+| Sales Manager | Receives handoffs, manages personal and team sales, reviews direct reports’ activity, approves and reassigns within the team. See [Setting up a sales team](docs/executive-crm.md#setting-up-a-sales-team). |
 | Manager | Sees and updates all prospects across all three outreach classes |
 | System admin | Has manager visibility and adds, edits, disables, restores, or deletes users |
 | AI user | Sees all outreach, CRM, pipeline, historical-review, and user-access data but cannot add, edit, delete, claim, submit, escalate, comment, or reassign records; bearer tokens are GET-only |
@@ -62,7 +63,7 @@ python manage.py import_target_firms
 python manage.py import_target_firms --apply --created-by-email admin@flexgcc.com
 ```
 
-Frontline users see unassigned prospects only in their own user class. They claim a prospect before working it. Managers can assign unassigned prospects directly from the edit screen. Production imports are an explicitly approved manual operation using the server virtualenv and production environment; they never run automatically during deployment. The old **Import target firms** workflow has been removed.
+Frontline users with a reporting manager see their own prospects. Other frontline users also see unassigned prospects in their own user class. They claim a prospect before working it. Managers can assign unassigned prospects directly from the edit screen. Production imports are an explicitly approved manual operation using the server virtualenv and production environment; they never run automatically during deployment. The old **Import target firms** workflow has been removed.
 
 The migration assigns one company UUID to all existing records with the same normalized website domain. The ID remains stable even when company details are later updated.
 

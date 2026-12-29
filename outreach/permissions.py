@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from .models import Profile
@@ -30,17 +31,53 @@ def is_account_executive(user):
     return active_role(user) == Profile.Role.ACCOUNT_EXECUTIVE
 
 
+def is_sales_manager(user):
+    return active_role(user) == Profile.Role.SALES_MANAGER
+
+
+def team_id(user):
+    """Resolve the active role on every request, including existing bearer tokens."""
+    role = active_role(user)
+    if role == Profile.Role.SALES_MANAGER or (
+        role in Profile.REPORT_ROLES and Profile.Role.SALES_MANAGER in assigned_roles(user)
+    ):
+        return user.pk
+    if role in Profile.REPORT_ROLES:
+        return user.profile.reports_to_id
+    return None
+
+
+def team_members(manager_id):
+    return get_user_model().objects.filter(Q(pk=manager_id) | Q(profile__reports_to_id=manager_id))
+
+
+def team_prospects(manager_id):
+    from .models import Prospect
+
+    people = team_members(manager_id)
+    # Current ownership takes precedence over who originally created a prospect.
+    return Prospect.objects.filter(Q(owner__in=people) | Q(owner__isnull=True, created_by__in=people))
+
+
+def manages_lead(user, lead):
+    if is_manager(user):
+        return True
+    return is_sales_manager(user) and team_members(user.pk).filter(pk=lead.assigned_to_id).exists()
+
+
 def can_view_crm(user):
-    return can_view_all_outreach(user) or is_account_executive(user)
+    return can_view_all_outreach(user) or is_account_executive(user) or is_sales_manager(user)
 
 
 def can_edit_lead(user, lead):
-    return is_manager(user) or (can_update_status(user, lead) and lead.approval_status == "approved")
+    return manages_lead(user, lead) or (
+        is_account_executive(user) and lead.assigned_to_id == user.pk and lead.approval_status == "approved"
+    )
 
 
 def can_update_status(user, lead):
     # Pending approval permits status changes only, never reassignment or approval.
-    return is_manager(user) or (is_account_executive(user) and lead.assigned_to_id == user.pk)
+    return manages_lead(user, lead) or (is_account_executive(user) and lead.assigned_to_id == user.pk)
 
 
 def can_submit_lead(user):

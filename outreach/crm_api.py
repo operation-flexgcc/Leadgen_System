@@ -16,8 +16,8 @@ from . import crm
 from .api import _json_error, _read_json_object, api_token_required
 from .crm_forms import HandoffForm, LeadUpdateForm, OpportunityForm, SubmissionForm
 from .crm_views import filtered_records, ordered_records
-from .models import Opportunity, Prospect
-from .permissions import active_role, can_edit_lead, can_view_crm, is_manager
+from .models import Prospect
+from .permissions import active_role, can_edit_lead, can_view_crm, manages_lead
 
 
 def endpoint(*methods):
@@ -162,7 +162,7 @@ def opportunity_data(record, user):
 
 
 def listing(request, rows, serialize, pipeline=False):
-    form, rows = filtered_records(rows, request.GET, pipeline=pipeline)
+    form, rows = filtered_records(rows, request.GET, pipeline=pipeline, api_user=request.api_user)
     if form.is_bound and not form.is_valid():
         return form_error(form)
     page = Paginator(ordered_records(rows, form), 25).get_page(request.GET.get("page"))
@@ -203,7 +203,7 @@ def leads(request):
 @endpoint("POST")
 def handoff(request, pk):
     prospect = get_object_or_404(Prospect, pk=pk)
-    form = HandoffForm(prospect=prospect)
+    form = HandoffForm(prospect=prospect, user=request.api_user)
     data = payload(request, form.fields)
     form, lead = crm.escalate_prospect(request.api_user, pk, data)
     return JsonResponse(lead_data(lead, request.api_user)) if lead else form_error(form)
@@ -256,7 +256,7 @@ def convert(request, pk):
     crm.require_editor(request.api_user, lead)
     form = OpportunityForm(user=request.api_user, lead=lead)
     data = payload(request, form.fields)
-    if is_manager(request.api_user):
+    if manages_lead(request.api_user, lead):
         data.setdefault("assigned_to", lead.assigned_to_id)
     form, saved = crm.convert_lead(request.api_user, pk, data)
     return (
@@ -309,11 +309,7 @@ def opportunities(request):
         raise PermissionDenied
     return listing(
         request,
-        Opportunity.objects.select_related(
-            "escalation__prospect",
-            "escalation__assigned_to",
-            "escalation__escalated_by",
-        ),
+        crm.visible_opportunities(request.api_user),
         opportunity_data,
         pipeline=True,
     )
@@ -323,7 +319,7 @@ def opportunities(request):
 def opportunity_detail(request, pk):
     if not can_view_crm(request.api_user):
         raise PermissionDenied
-    record = get_object_or_404(Opportunity.objects.select_related("escalation"), pk=pk)
+    record = get_object_or_404(crm.visible_opportunities(request.api_user), pk=pk)
     if request.method == "GET":
         return JsonResponse(opportunity_data(record, request.api_user))
     crm.require_editor(request.api_user, record.escalation)
@@ -331,7 +327,7 @@ def opportunity_detail(request, pk):
         instance=record, lead=record.escalation, user=request.api_user
     )
     data = patch_data(request, record, form, OpportunityForm.Meta.fields)
-    if is_manager(request.api_user):
+    if manages_lead(request.api_user, record.escalation):
         data.setdefault("assigned_to", record.escalation.assigned_to_id)
     form, saved = crm.update_opportunity(request.api_user, pk, data)
     return (

@@ -31,8 +31,12 @@ from .permissions import (
     is_ai_user,
     is_account_executive,
     is_manager,
+    is_sales_manager,
     is_submission_user,
     is_system_admin,
+    manages_lead,
+    team_id,
+    team_prospects,
 )
 
 
@@ -99,7 +103,7 @@ def api_guide(request):
     )
 
 
-def filtered_records(rows, params, pipeline=False, *, browser_user=None):
+def filtered_records(rows, params, pipeline=False, *, browser_user=None, api_user=None):
     # Apply defaults only to the browser queue. An explicit blank executive
     # means "All", including on page changes and returns from a detail view.
     queue = browser_user is not None and not pipeline
@@ -111,7 +115,7 @@ def filtered_records(rows, params, pipeline=False, *, browser_user=None):
             params.setdefault("assigned_to", str(browser_user.pk))
         if "status" not in params and "status_filter" not in params:
             params.setlist("status", [value for value in Escalation.Status.values if value != Escalation.Status.DROPPED])
-    form = CRMFilterForm(params or None, pipeline=pipeline, browser=queue)
+    form = CRMFilterForm(params or None, pipeline=pipeline, browser=queue, user=browser_user or api_user)
     prefix = "escalation__" if pipeline else ""
     rows = rows.annotate(
         salesperson_id=Coalesce(prefix + "prospect__owner_id", prefix + "prospect__created_by_id"),
@@ -233,7 +237,7 @@ def list_context(request, rows, pipeline=False):
     else:
         options = form.cleaned_data if form.is_valid() else {}
         sort = options.get("sort") or lead_queue.DEFAULT_SORT
-        rows = lead_queue.with_outreach(rows, options.get("outreach_event"))
+        rows = lead_queue.with_outreach(rows, options.get("outreach_event"), team_id(request.user))
         rows = lead_queue.ordered_leads(rows, sort)
     context = {
         "filter_form": form,
@@ -265,9 +269,7 @@ def lead_list(request):
 def opportunity_list(request):
     if not can_view_crm(request.user):
         raise PermissionDenied
-    rows = Opportunity.objects.select_related(
-        "escalation__prospect", "escalation__assigned_to"
-    )
+    rows = crm.visible_opportunities(request.user)
     return render(request, "crm/list.html", list_context(request, rows, pipeline=True))
 
 
@@ -288,7 +290,9 @@ def submit(request):
         {
             "form": form,
             "title": "Add lead",
-            "intro": "One entry form for every sales role. Manager and system-admin submissions are approved immediately; other submissions wait for manager approval. Choose the Manager role to use your manager permissions.",
+            "intro": ("Your leads are approved immediately. Choose yourself or an executive on your team."
+                      if is_sales_manager(request.user) else
+                      "Sales Manager, Manager and System admin submissions are approved immediately. Other leads wait for manager approval."),
             "submit_label": "Add lead",
             "back_url": "crm_lead_list",
             "executive_required": True,
@@ -308,9 +312,12 @@ def handoff(request, pk):
         raise PermissionDenied("Claim this prospect before escalating it.")
     existing = Escalation.objects.filter(prospect=prospect).first()
     if existing:
+        if not crm.visible_leads(request.user).filter(pk=existing.pk).exists():
+            raise PermissionDenied
         return redirect(existing)
     form = HandoffForm(
         prospect=prospect,
+        user=request.user,
         initial={
             "context": prospect.interest_signal or prospect.founder_escalation_notes
         },
@@ -332,6 +339,12 @@ def handoff(request, pk):
             "executive_required": True,
         },
     )
+
+
+def can_open_original(user, lead):
+    if is_sales_manager(user):
+        return team_prospects(user.pk).filter(pk=lead.prospect_id).exists()
+    return can_view_user_access(user) or is_manager(user) or lead.prospect.owner_id == user.pk
 
 
 @login_required
@@ -358,6 +371,8 @@ def lead_detail(request, pk):
         "crm/detail.html",
         {
             "lead": lead,
+            "can_approve": manages_lead(request.user, lead),
+            "can_open_original": can_open_original(request.user, lead),
             "form": form,
             "can_edit": editable,
             "comment_form": CommentForm() if editable else None,
@@ -447,11 +462,7 @@ def opportunity_detail(request, pk):
     if not can_view_crm(request.user):
         raise PermissionDenied
     record = get_object_or_404(
-        Opportunity.objects.select_related(
-            "escalation__prospect",
-            "escalation__assigned_to",
-            "escalation__escalated_by",
-        ),
+        crm.visible_opportunities(request.user),
         pk=pk,
     )
     lead = record.escalation
@@ -474,6 +485,7 @@ def opportunity_detail(request, pk):
             "lead": lead,
             "opportunity": record,
             "pipeline_detail": True,
+            "can_open_original": can_open_original(request.user, lead),
             "form": form,
             "can_edit": editable,
             "comment_form": CommentForm() if editable else None,

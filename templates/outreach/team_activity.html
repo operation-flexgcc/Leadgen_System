@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% load lead_dates %}
+{% block title %}Team activity · FlexGCC Outreach{% endblock %}
+{% block content %}
+<section class="page-heading">
+    <a class="back-link" href="{% url 'dashboard' %}">← Dashboard</a>
+    <h1>Team activity</h1>
+    <p>Prospects, outreach, handoffs and CRM updates recorded by you and your direct reports, newest first.</p>
+</section>
+<nav class="status-strip" aria-label="Filter by team member">
+    <a class="status-chip" {% if not selected_member %}aria-current="page"{% endif %} href="{% url 'team_activity' %}">Whole team</a>
+    {% for member in members %}
+    <a class="status-chip" {% if selected_member == member.pk %}aria-current="page"{% endif %} href="?member={{ member.pk }}">{{ member.get_full_name|default:member.email }}</a>
+    {% endfor %}
+</nav>
+<section class="panel">
+    <div class="panel-header"><h2>{{ page_obj.paginator.count }} recorded event{{ page_obj.paginator.count|pluralize }}</h2></div>
+    <ol class="timeline team-timeline">
+        {% for event in page_obj %}
+        <li>
+        <span class="timeline-number" aria-hidden="true">{{ event.actor.first_name|default:event.actor.email|first|upper }}</span>
+        <div class="timeline-content">
+            <div class="timeline-head">
+                <strong>{{ event.actor.get_full_name|default:event.actor.email }} · {{ event.title }}</strong>
+                <span>{{ event.when|date:'DATETIME_FORMAT' }}</span>
+            </div>
+            {% if event.url %}<a href="{{ event.url }}">{{ event.company }}</a>{% else %}Company ID {{ event.company }}{% endif %}
+            {% if event.date %}<small>{{ event.medium }} · {{ event.date|date }}</small>{% endif %}
+            {% if event.note %}<p>{{ event.note|handoff_dates|truncatechars:300|linebreaksbr }}</p>{% endif %}
+        </div></li>
+        {% empty %}<li><p class="field-full">No activity recorded for this selection.</p></li>{% endfor %}
+    </ol>
+    {% include "crm/pagination.html" %}
+</section>
+{% endblock %}

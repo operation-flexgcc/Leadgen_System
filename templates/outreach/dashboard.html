@@ -3,14 +3,15 @@
 {% block content %}
 <section class="page-heading heading-with-action">
     <div>
-        <p class="eyebrow">{% if current_user_can_view_all_outreach %}Team overview{% else %}My pipeline and role queue{% endif %}</p>
+        <p class="eyebrow">{% if current_user_has_team_dashboard %}Team overview{% else %}My pipeline and role queue{% endif %}</p>
         <h1>Good {% now "H" as current_hour %}{% if current_hour < "12" %}morning{% elif current_hour < "17" %}afternoon{% else %}evening{% endif %}, {{ user.first_name|default:"there" }}</h1>
-        <p>{% if current_user_is_read_only %}Review activity across every outreach class and operator. This account cannot add or change records.{% elif current_user_is_manager %}Compare activity across every outreach class and operator.{% elif current_user_is_submitter %}Historical outreach records are preserved here. New leads use the simplified submission form.{% else %}Prioritize follow-ups and keep every prospect moving through the approved playbook.{% endif %}</p>
+        <p>{% if current_user_is_read_only %}Review activity across every outreach class and operator. This account cannot add or change records.{% elif current_user_is_sales_manager %}Review your team’s outreach here. Open Escalated leads to approve handoffs and manage follow-up.{% elif current_user_is_manager %}Compare activity across every outreach class and operator.{% elif current_user_is_submitter %}Historical outreach records are preserved here. New leads use the simplified submission form.{% else %}Prioritize follow-ups and keep every prospect moving through the approved playbook.{% endif %}</p>
     </div>
     <div class="heading-actions">
+        {% if current_user_is_sales_manager %}<a class="button" href="{% url 'team_activity' %}">Team activity</a>{% endif %}
         <a class="button-secondary" href="{% url 'company_export' 'csv' %}">Download CSV</a>
         <a class="button-secondary" href="{% url 'company_export' 'xlsx' %}">Download XLSX</a>
-        {% if not current_user_is_read_only %}<a class="button-secondary" href="{% url 'prospect_bulk_import' %}">Import CSV</a>
+        {% if not current_user_is_read_only %}{% if not current_user_is_sales_manager %}<a class="button-secondary" href="{% url 'prospect_bulk_import' %}">Import CSV</a>{% endif %}
         <a class="button" href="{% url 'crm_submit' %}">+ Add lead</a>{% endif %}
     </div>
 </section>
@@ -19,7 +20,7 @@
     <a class="metric-card metric-accent" href="?">
         <span>Total prospects</span>
         <strong>{{ summary.total }}</strong>
-        {% if current_user_can_view_all_outreach %}<small>{{ summary.unassigned }} unassigned · {{ operator_count }} active BDR{{ operator_count|pluralize }}</small>{% else %}<small>Assigned to you or ready to claim</small>{% endif %}
+        {% if current_user_is_sales_manager %}<small>{{ direct_reports|length }} direct report{{ direct_reports|length|pluralize }}</small>{% elif current_user_has_team_dashboard %}<small>{{ summary.unassigned }} unassigned · {{ operator_count }} active BDR{{ operator_count|pluralize }}</small>{% else %}<small>Assigned to you or ready to claim</small>{% endif %}
     </a>
     <a class="metric-card" href="?due=today">
         <span>Actions today</span>
@@ -38,7 +39,19 @@
     </a>
 </section>
 
-{% if current_user_can_view_all_outreach %}
+{% if current_user_is_sales_manager %}
+<section class="summary-group" aria-label="Direct reports">
+    <span class="summary-label">Filter outreach by team member</span>
+    <div class="status-strip">
+        <a class="status-chip" href="{% url 'dashboard' %}">Whole team</a>
+        <a class="status-chip" href="?owner={{ user.pk }}">My records</a>
+        {% for report in direct_reports %}
+        <a class="status-chip" href="?owner={{ report.user_id }}">{{ report.user.get_full_name|default:report.user.email }}</a>
+        {% empty %}<span class="help-text">A System Admin can assign direct reports under Users.</span>{% endfor %}
+    </div>
+</section>
+{% endif %}
+{% if current_user_has_team_dashboard %}
 <section class="summary-group" aria-label="Prospects by user class">
     <span class="summary-label">User class</span>
     <div class="status-strip">
@@ -101,7 +114,7 @@
             <label for="{{ filter_form.claim_status.id_for_label }}">Claim status</label>
             {{ filter_form.claim_status }}
         </div>
-        {% if current_user_can_view_all_outreach %}
+        {% if current_user_has_team_dashboard %}
         <div>
             <label for="{{ filter_form.workstream.id_for_label }}">User class</label>
             {{ filter_form.workstream }}
@@ -111,7 +124,7 @@
             <label for="{{ filter_form.outreach_count.id_for_label }}">Outreaches</label>
             {{ filter_form.outreach_count }}
         </div>
-        {% if current_user_can_view_all_outreach %}
+        {% if current_user_has_team_dashboard %}
         <div>
             <label for="{{ filter_form.owner.id_for_label }}">Business Development Rep (BDR)</label>
             {{ filter_form.owner }}
@@ -132,7 +145,7 @@
                 <tr>
                     <th>Company</th>
                     <th>Contact</th>
-                    {% if current_user_can_view_all_outreach %}<th>User class</th><th>BDR</th>{% endif %}
+                    {% if current_user_has_team_dashboard %}<th>User class</th><th>BDR</th>{% endif %}
                     <th>Next-step owner</th>
                     <th>Stage / status</th>
                     <th>Outreaches</th>
@@ -152,7 +165,7 @@
                         <span class="contact-name">{{ prospect.contact_name|default:"Not provided" }}</span>
                         <span class="cell-secondary">{{ prospect.contact_email|default:prospect.contact_phone|default:"No contact channel yet" }}</span>
                     </td>
-                    {% if current_user_can_view_all_outreach %}
+                    {% if current_user_has_team_dashboard %}
                     <td><span class="role-badge role-{{ prospect.workstream }}">{{ prospect.get_workstream_display }}</span></td>
                     <td>
                         {{ prospect.salesperson_name|default:prospect.salesperson_email }}
@@ -199,7 +212,7 @@
         <div class="empty-icon">◎</div>
         <h3>No prospects match these filters</h3>
         <p>Clear the filters{% if not current_user_is_read_only %} or add a new prospect to the pipeline{% endif %}.</p>
-        {% if not current_user_is_read_only %}<a class="button" href="{% url 'prospect_create' %}">Add prospect</a>{% endif %}
+        {% if not current_user_is_read_only %}<a class="button" href="{% url 'prospect_create' %}">Add lead</a>{% endif %}
     </div>
     {% endif %}
 </section>

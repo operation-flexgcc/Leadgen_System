@@ -11,7 +11,10 @@ from django.utils import timezone
 
 from .bulk_import import MAX_CSV_SIZE_BYTES
 from .models import Outreach, Profile, Prospect
-from .permissions import active_role, can_view_all_outreach, is_manager, role_membership_query
+from .permissions import (
+    active_role, can_view_all_outreach, is_manager, is_sales_manager, role_membership_query,
+    team_id, team_members,
+)
 
 
 class DateInput(forms.DateInput):
@@ -47,7 +50,10 @@ class OperatorSelect(forms.Select):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
         if value and getattr(value, "instance", None):
             try:
-                option["attrs"]["data-roles"] = " ".join(value.instance.profile.assigned_roles)
+                roles = value.instance.profile.assigned_roles
+                if Profile.Role.SALES_MANAGER in roles and Profile.Role.INSIDE_SALES not in roles:
+                    roles.append(Profile.Role.INSIDE_SALES)
+                option["attrs"]["data-roles"] = " ".join(roles)
             except Profile.DoesNotExist:
                 pass
         return option
@@ -161,7 +167,7 @@ class ProspectForm(forms.ModelForm):
                 self.fields[field_name].required = True
 
         if is_manager(user):
-            owner_query = role_membership_query(Prospect.Workstream.values) & Q(is_active=True)
+            owner_query = role_membership_query([*Prospect.Workstream.values, Profile.Role.SALES_MANAGER]) & Q(is_active=True)
             if self.instance and self.instance.pk:
                 owner_query |= Q(pk=self.instance.owner_id)
             self.fields["owner"].queryset = (
@@ -175,12 +181,19 @@ class ProspectForm(forms.ModelForm):
         else:
             self.fields.pop("owner")
             self.fields["workstream"].widget = forms.HiddenInput()
-            self.fields["workstream"].initial = active_role(user)
+            self.fields["workstream"].initial = self.instance.workstream if is_sales_manager(user) else active_role(user)
+            if is_sales_manager(user):
+                self.fields["workstream"].disabled = True
+                self.workstream_value = self.instance.workstream
 
         self.fields["next_action_owner"].queryset = get_user_model().objects.filter(
             role_membership_query([role for role in Profile.Role.values if role != Profile.Role.AI_USER]), is_active=True,
         ).distinct().order_by("first_name", "email")
         self.fields["next_action_owner"].label = "Next-step owner"
+        if team_id(user):
+            self.fields["next_action_owner"].queryset = self.fields["next_action_owner"].queryset.filter(
+                pk__in=team_members(team_id(user))
+            )
         self.fields["next_action_owner"].label_from_instance = lambda person: person.get_full_name() or person.email
         for name, field in self.fields.items():
             field.widget.attrs.setdefault("class", "form-control")
@@ -198,14 +211,16 @@ class ProspectForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
-        if not is_manager(self.user):
+        if is_sales_manager(self.user):
+            cleaned_data["workstream"] = self.instance.workstream
+        elif not is_manager(self.user):
             cleaned_data["workstream"] = active_role(self.user)
             self.instance.workstream = active_role(self.user)
 
         workstream = cleaned_data.get("workstream")
         owner = cleaned_data.get("owner") if is_manager(self.user) else self.user
-        if owner and workstream and not owner.profile.has_role(workstream):
-            self.add_error("owner", "Choose a BDR whose class matches the selected workstream.")
+        if owner and workstream and not owner.profile.can_own_prospect(workstream):
+            self.add_error("owner" if "owner" in self.fields else None, "Choose a BDR whose class matches the selected workstream.")
 
         if not any(
             cleaned_data.get(field_name)
@@ -236,6 +251,8 @@ class ProspectForm(forms.ModelForm):
                 and normalized_linkedin == self._normalized_linkedin_url(existing.contact_linkedin_url)
             )
             if same_website or same_contact:
+                if team_id(self.user):
+                    raise forms.ValidationError("This prospect may already exist. Ask a manager to review the duplicate.")
                 if existing.owner:
                     operator = existing.owner.get_full_name() or existing.owner.email
                 else:
@@ -263,7 +280,7 @@ class ProspectForm(forms.ModelForm):
     @transaction.atomic
     def save(self, commit=True):
         prospect = super().save(commit=False)
-        if not is_manager(self.user):
+        if not is_manager(self.user) and not is_sales_manager(self.user):
             prospect.owner = self.user
             prospect.workstream = active_role(self.user)
         if prospect.workstream != Prospect.Workstream.LINKEDIN_OUTREACH:
@@ -524,12 +541,12 @@ class DashboardFilterForm(forms.Form):
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["next_owner"].queryset = get_user_model().objects.order_by("first_name", "email")
+        people = team_members(team_id(user)) if team_id(user) else get_user_model().objects.all()
+        self.fields["next_owner"].queryset = people.order_by("first_name", "email")
         self.fields["next_owner"].label_from_instance = lambda person: person.get_full_name() or person.email
-        if can_view_all_outreach(user):
+        if can_view_all_outreach(user) or is_sales_manager(user):
             self.fields["owner"].queryset = (
-                get_user_model()
-                .objects.all()
+                people
                 .select_related("profile")
                 .prefetch_related("profile__additional_roles").distinct()
                 .order_by("profile__role", "first_name", "email")
@@ -545,12 +562,22 @@ class DashboardFilterForm(forms.Form):
             field.widget.attrs.setdefault("class", "filter-control")
 
 
+class ReportingManagerChoice(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return f"{obj.get_full_name()} ({obj.email})" if obj.get_full_name() else obj.email
+
+
 class UserProvisionForm(forms.Form):
     full_name = forms.CharField(max_length=250, label="Name")
     email = forms.EmailField(max_length=254)
     roles = forms.MultipleChoiceField(
         choices=Profile.Role.choices, label="User roles", widget=forms.CheckboxSelectMultiple,
         help_text="Select one or more roles. People with multiple roles choose which role to use after signing in.",
+    )
+    reports_to = ReportingManagerChoice(
+        queryset=get_user_model().objects.none(), required=False, label="Reports to",
+        empty_label="No Sales Manager assigned",
+        help_text="Choose a Sales Manager for a rep or Account Executive. Leave blank for the Sales Manager.",
     )
     password1 = forms.CharField(
         label="New password (optional)", required=False, strip=False,
@@ -584,9 +611,16 @@ class UserProvisionForm(forms.Form):
                     "full_name": instance.get_full_name(),
                     "email": instance.email,
                     "roles": instance.profile.assigned_roles,
+                    "reports_to": instance.profile.reports_to_id,
                 }
             )
         super().__init__(*args, **kwargs)
+        managers = get_user_model().objects.filter(
+            role_membership_query([Profile.Role.SALES_MANAGER]), is_active=True,
+        ).distinct().order_by("first_name", "last_name", "email")
+        if instance:
+            managers = managers.exclude(pk=instance.pk)
+        self.fields["reports_to"].queryset = managers
         for name, field in self.fields.items():
             if name == "roles":
                 continue
@@ -606,7 +640,7 @@ class UserProvisionForm(forms.Form):
 
     def clean_roles(self):
         roles = self.cleaned_data["roles"]
-        if self.instance and Profile.Role.ACCOUNT_EXECUTIVE not in roles and (
+        if self.instance and not set(roles).intersection(Profile.EXECUTIVE_ROLES) and (
             self.instance.assigned_escalations.exists() or self.instance.founder_cae_assignments.exists()
         ):
             raise forms.ValidationError("Reassign this Account Executive's CRM records and legacy escalation routes before changing their role.")
@@ -614,6 +648,14 @@ class UserProvisionForm(forms.Form):
 
     def clean(self):
         cleaned = super().clean()
+        if self.instance and "reports_to" not in self.data:
+            cleaned["reports_to"] = self.instance.profile.reports_to
+        if "roles" in cleaned and "reports_to" in cleaned:
+            profile = self.instance.profile if self.instance else Profile()
+            try:
+                profile.validate_team(cleaned["roles"], cleaned["reports_to"])
+            except forms.ValidationError as error:
+                self.add_error("reports_to", error)
         password1, password2 = cleaned.get("password1"), cleaned.get("password2")
         if password1 or password2:
             if password1 != password2:
@@ -662,6 +704,8 @@ class UserProvisionForm(forms.Form):
         if old_email and old_email != email:
             user.socialaccount_set.all().delete()
         profile, _ = Profile.objects.get_or_create(user=user)
+        profile.reports_to = self.cleaned_data["reports_to"]
+        profile.save(update_fields=["reports_to"])
         if self.cleaned_data.get("password1") or (old_email and old_email != email):
             profile.password_provisioned_by_admin = bool(self.cleaned_data.get("password1"))
             profile.save(update_fields=["password_provisioned_by_admin"])

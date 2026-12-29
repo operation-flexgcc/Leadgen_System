@@ -4,6 +4,7 @@ from django.db.models import Case, CharField, F, OuterRef, Subquery, Value, When
 from django.db.models.functions import Coalesce, Concat, Lower, NullIf, Trim
 
 from .models import Escalation, Outreach, Prospect
+from .permissions import team_prospects
 
 
 DEFAULT_SORT = "next_action_date"
@@ -47,10 +48,12 @@ def display_label(field, choices):
     )
 
 
-def with_outreach(rows, event):
+def with_outreach(rows, event, manager_id=None):
     # Select a single event per prospect without joining history into the result
     # set. On the same day the highest sequence is the most recent activity.
     history = Outreach.objects.filter(prospect_id=OuterRef("prospect_id"))
+    if manager_id:
+        history = history.filter(prospect__in=team_prospects(manager_id))
     if event:
         history = history.filter(activity_type=event).order_by("outreach_date", "sequence_number")
     else:

@@ -80,14 +80,12 @@ class Escalation(models.Model):
             self.next_action_owner = None
 
     def clean(self):
-        from .models import Profile
-
         errors = {}
         if (
             self.assigned_to_id
             and (
                 not self.assigned_to.is_active
-                or not self.assigned_to.profile.has_role(Profile.Role.ACCOUNT_EXECUTIVE)
+                or not self.assigned_to.profile.can_receive_leads
             )
         ):
             errors["assigned_to"] = "Choose an active Account Executive."

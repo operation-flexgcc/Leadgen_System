@@ -4,7 +4,7 @@
 {% block content %}
 <section class="page-heading"><a class="back-link" href="{% url 'api_access' %}">← API access</a><p class="eyebrow">Integration guide</p><h1>Executive CRM API</h1><p>Existing outreach endpoints and tokens remain compatible. Executive handoff is explicit; the old founder-escalation flag does not create a CRM lead.</p></section>
 <section class="panel detail-panel api-docs-copy">
-<h2>Authentication and permissions</h2><p>Use <code>Authorization: Bearer &lt;access_token&gt;</code> and <code>Content-Type: application/json</code>. Executives can read all CRM leads and opportunities, but update only their assigned records. Managers and system administrators can edit and reassign. Outreach users can read their own handoffs but cannot edit CRM follow-up. Only sales interns, inside sales and managers may submit new leads.</p>
+<h2>Authentication and permissions</h2><p>Use <code>Authorization: Bearer &lt;access_token&gt;</code> and <code>Content-Type: application/json</code>. Sales Managers can review their team’s outreach and manage leads and opportunities assigned to their team. Account Executives can view their team’s CRM or the shared CRM if unassigned, and update their own assigned records. Managers and System Admins can edit and reassign across teams. Outreach users can read their own handoffs. AI users have read-only access.</p>
 <h2>Endpoints</h2><div class="table-wrap"><table><thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead><tbody>
 <tr><td>GET / POST</td><td><code>/api/v1/crm/leads/</code></td><td>List visible leads / submit a ready lead</td></tr>
 <tr><td>POST</td><td><code>/api/v1/crm/prospects/&lt;id&gt;/escalate/</code></td><td>Explicit handoff of an existing owned prospect</td></tr>

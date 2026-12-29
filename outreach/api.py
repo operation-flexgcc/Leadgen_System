@@ -32,7 +32,7 @@ from .models import (
     Prospect,
     ProspectUpdateAudit,
 )
-from .permissions import active_role, can_view_all_outreach, is_ai_user, is_manager
+from .permissions import active_role, can_view_all_outreach, is_ai_user, is_sales_manager, team_id, team_prospects
 from .workflows import sync_prospect_from_outreach
 from .legacy_handoffs import ensure_handoff, validate_legacy_handoff
 
@@ -452,7 +452,7 @@ def company_detail(request, company_id):
         )
         if not records:
             return _json_error("Company ID was not found.", 404)
-        records = [record for record in records if _api_user_can_access_prospect(request.api_user, record)]
+        records = [record for record in records if _api_user_can_access_prospect(request.api_user, record, read=True)]
         if not records:
             return _json_error("Claim this prospect before viewing its company details via API.", 403)
         return JsonResponse({"company": _company_details(records)})
@@ -595,7 +595,7 @@ def _prospect_workflow_api(
             prospect = Prospect.objects.select_related("owner").get(pk=prospect_id)
         except Prospect.DoesNotExist:
             return _json_error("Prospect ID was not found.", 404)
-        if not _api_user_can_access_prospect(request.api_user, prospect):
+        if not _api_user_can_access_prospect(request.api_user, prospect, read=True):
             return _json_error("Claim this prospect before viewing its workflow details via API.", 403)
         return JsonResponse(
             {"prospect": _prospect_details(prospect, fields=response_fields)}
@@ -848,7 +848,9 @@ def _outreach_form_errors(form, *, prospect, submitted_fields):
     return errors
 
 
-def _api_user_can_access_prospect(user, prospect):
+def _api_user_can_access_prospect(user, prospect, *, read=False):
+    if is_sales_manager(user):
+        return prospect.owner_id == user.pk or (read and team_prospects(user.pk).filter(pk=prospect.pk).exists())
     return can_view_all_outreach(user) or (
         prospect.owner_id == user.id and prospect.workstream == active_role(user)
     )
@@ -863,7 +865,7 @@ def prospect_outreach_list(request, prospect_id):
             prospect = Prospect.objects.select_related("owner").get(pk=prospect_id)
         except Prospect.DoesNotExist:
             return _json_error("Prospect ID was not found.", 404)
-        if not _api_user_can_access_prospect(request.api_user, prospect):
+        if not _api_user_can_access_prospect(request.api_user, prospect, read=True):
             return _json_error(
                 "Claim this prospect before viewing its outreach history via API.",
                 403,
@@ -970,7 +972,7 @@ def outreach_detail(request, outreach_id):
             ).get(pk=outreach_id)
         except Outreach.DoesNotExist:
             return _json_error("Outreach ID was not found.", 404)
-        if not _api_user_can_access_prospect(request.api_user, outreach.prospect):
+        if not _api_user_can_access_prospect(request.api_user, outreach.prospect, read=True):
             return _json_error(
                 "You must own this outreach's prospect before viewing its history via API.",
                 403,
@@ -1074,6 +1076,8 @@ def outreach_detail(request, outreach_id):
 @require_POST
 def company_claim(request, company_id):
     user = request.api_user
+    if team_id(user):
+        return _json_error("Ask an administrator to assign this prospect.", 403)
     role = active_role(user)
     if role not in Prospect.Workstream.values:
         return _json_error("Managers and system administrators cannot claim prospects.", 403)

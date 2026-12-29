@@ -31,16 +31,35 @@ from .permissions import (
     can_submit_lead,
     can_view_crm,
     is_manager,
+    is_sales_manager,
     is_submission_user,
     is_system_admin,
+    manages_lead,
+    team_id,
+    team_members,
 )
 
 
 def visible_leads(user):
     rows = Escalation.objects.select_related("prospect", "assigned_to", "escalated_by")
+    # The CRM follows the assigned executive. Moving the originating rep
+    # moves their prospect history, without moving a deal to another team.
+    if can_view_crm(user) and team_id(user):
+        return rows.filter(assigned_to__in=team_members(team_id(user)))
     if can_view_crm(user):
         return rows
     return rows.filter(source_channel=active_role(user)).filter(Q(prospect__owner=user) | Q(escalated_by=user))
+
+
+def visible_opportunities(user):
+    rows = Opportunity.objects.select_related(
+        "escalation__prospect", "escalation__assigned_to", "escalation__escalated_by"
+    )
+    if not can_view_crm(user):
+        return rows.none()
+    if team_id(user):
+        return rows.filter(escalation__assigned_to__in=team_members(team_id(user)))
+    return rows
 
 
 def review_candidates():
@@ -105,6 +124,7 @@ def version_matches(form, record):
 
 def create_handoff(prospect, user, data, historical=False):
     escalated_by = user
+    auto_approve = not historical and (is_manager(user) or is_sales_manager(user))
     if historical:
         from .legacy_handoffs import historical_evidence
 
@@ -121,9 +141,9 @@ def create_handoff(prospect, user, data, historical=False):
         next_action=prospect.next_action,
         next_action_date=prospect.next_action_date,
         next_action_owner=prospect.next_action_owner,
-        approval_status=Escalation.Approval.APPROVED if historical or is_manager(user) else Escalation.Approval.PENDING,
-        approved_by=user if not historical and is_manager(user) else None,
-        approved_at=timezone.now() if not historical and is_manager(user) else None,
+        approval_status=Escalation.Approval.APPROVED if historical or auto_approve else Escalation.Approval.PENDING,
+        approved_by=user if auto_approve else None,
+        approved_at=timezone.now() if auto_approve else None,
     )
     lead.set_default_follow_up()
     lead.full_clean()
@@ -142,7 +162,7 @@ def submit_lead(user, data):
     if not form.is_valid():
         return form, None
     prospect = form.save(commit=False)
-    prospect.owner = user if active_role(user) in Prospect.Workstream.values else None
+    prospect.owner = user if active_role(user) in Prospect.Workstream.values or is_sales_manager(user) else None
     prospect.created_by = user
     prospect.is_test = form.cleaned_data["is_test"]
     prospect.short_description = form.cleaned_data["context"][:1000]
@@ -173,9 +193,9 @@ def submit_lead(user, data):
 
 @transaction.atomic
 def approve_lead(user, lead_id, data):
-    if not is_manager(user):
-        raise PermissionDenied("A manager must approve this lead.")
     lead = get_object_or_404(Escalation.objects.select_for_update(), pk=lead_id)
+    if not manages_lead(user, lead):
+        raise PermissionDenied("A manager for this lead must approve it.")
     form = DeadLeadForm(data)
     if not form.is_valid() or not version_matches(form, lead):
         return form, None
@@ -247,11 +267,15 @@ def escalate_prospect(user, prospect_id, data, historical=False):
             raise PermissionDenied(
                 "Only a system administrator can migrate historical leads."
             )
-    elif not (is_manager(user) or (prospect.owner_id == user.pk and prospect.workstream == active_role(user))):
+    elif not (is_manager(user) or (
+        prospect.owner_id == user.pk and (is_sales_manager(user) or prospect.workstream == active_role(user))
+    )):
         raise PermissionDenied("Claim this prospect before escalating it.")
     existing = Escalation.objects.filter(prospect=prospect).first()
-    form = HandoffForm(data, prospect=prospect, historical=historical)
+    form = HandoffForm(data, prospect=prospect, historical=historical, user=user)
     if existing:
+        if not visible_leads(user).filter(pk=existing.pk).exists():
+            raise PermissionDenied("This lead has already been handed off.")
         return form, existing
     if not form.is_valid():
         return form, None

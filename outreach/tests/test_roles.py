@@ -55,7 +55,7 @@ class MultipleRoleTests(TestCase):
         user = get_user_model().objects.get(email="new@example.com")
         self.assertEqual(set(user.profile.assigned_roles), {"inside_sales", "account_executive"})
         response = self.client.get(reverse("user_update", args=[user.pk]))
-        self.assertContains(response, 'name="roles"', count=7)
+        self.assertContains(response, 'name="roles"', count=len(Profile.Role.choices))
         self.assertEqual(set(response.context["form"].initial["roles"]), {"inside_sales", "account_executive"})
         response = self.client.post(reverse("user_update", args=[user.pk]), {
             "full_name": "Multiple Roles", "email": user.email, "roles": ["intern", "manager"],

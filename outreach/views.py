@@ -12,7 +12,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, CharField, Count, DateField, F, Q, Value, When
 from django.db.models.functions import Coalesce, Lower
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -43,11 +43,17 @@ from .permissions import (
     is_account_executive,
     is_ai_user,
     is_manager,
+    is_sales_manager,
     is_submission_user,
     is_system_admin,
+    manages_lead,
     role_membership_query,
+    team_id,
+    team_members,
+    team_prospects,
 )
 from .workflows import sync_prospect_from_outreach
+from .team_activity import activity_page
 from .legacy_handoffs import ensure_handoff
 from .account_emails import send_password_setup_email
 from .email_backends import EmailDeliveryError
@@ -117,11 +123,15 @@ def health(request):
 
 def scoped_prospects(user):
     queryset = Prospect.objects.select_related("owner", "owner__profile")
+    if is_sales_manager(user):
+        return queryset.filter(pk__in=team_prospects(user.pk))
     if can_view_all_outreach(user):
         return queryset
     role = active_role(user)
     if role not in Prospect.Workstream.values:
         return queryset.none()
+    if team_id(user):
+        return queryset.filter(workstream=role, owner=user)
     return queryset.filter(workstream=role).filter(Q(owner=user) | Q(owner__isnull=True))
 
 
@@ -204,28 +214,60 @@ def company_export(request, file_format):
 
 
 @login_required
+@require_http_methods(["GET"])
+def team_activity(request):
+    if not is_sales_manager(request.user):
+        raise PermissionDenied
+    members = team_members(request.user.pk).order_by("first_name", "last_name", "email")
+    member = request.GET.get("member")
+    selected = None
+    if member:
+        if not member.isdecimal() or len(member) > 10:
+            raise Http404
+        selected = get_object_or_404(members, pk=int(member)).pk
+    actors = members.filter(pk=selected) if selected else members
+    return render(request, "outreach/team_activity.html", {
+        "members": members,
+        "selected_member": selected,
+        "page_obj": activity_page(request.user, actors, request.GET.get("page")),
+        "query_string": f"member={selected}" if selected else "",
+    })
+
+
+@login_required
 def dashboard(request, history=False):
     if is_account_executive(request.user) or (is_submission_user(request.user) and not history):
         return redirect("crm_lead_list")
     today = timezone.localdate()
     base_queryset = scoped_prospects(request.user)
+
+    # A rep may move teams while an existing handoff stays with its executive.
+    # In that case only use the original outreach data, including in aggregates.
+    def outside_team(fallback):
+        if not is_sales_manager(request.user):
+            return []
+        return [When(~Q(escalation__assigned_to__in=team_members(request.user.pk)), then=fallback)]
+
     base_queryset = base_queryset.annotate(
         salesperson_id=Coalesce("owner_id", "created_by_id"),
         salesperson_name=Coalesce("owner__first_name", "created_by__first_name"),
         salesperson_email=Coalesce("owner__email", "created_by__email"),
         **{
             "next_owner_" + suffix: Case(
+                *outside_team(Coalesce("next_action_owner" + field, "owner" + field)),
                 When(escalation__opportunity__isnull=False, then=Coalesce("escalation__opportunity__next_action_owner" + field, "escalation__assigned_to" + field)),
                 default=Coalesce("escalation__next_action_owner" + field, "escalation__assigned_to" + field, "next_action_owner" + field, "owner" + field),
             ) for suffix, field in [("id", "_id"), ("name", "__first_name"), ("email", "__email")]
         },
         effective_action=Case(
+            *outside_team(F("next_action")),
             When(Q(escalation__status="dropped") | Q(escalation__approval_status="pending") | Q(escalation__opportunity__stage__in=["won", "lost"]), then=Value("")),
             When(escalation__opportunity__isnull=False, then=F("escalation__opportunity__next_action")),
             When(escalation__isnull=False, then=F("escalation__next_action")),
             default=F("next_action"), output_field=CharField(),
         ),
         effective_action_date=Case(
+            *outside_team(F("next_action_date")),
             When(Q(escalation__status="dropped") | Q(escalation__approval_status="pending") | Q(escalation__opportunity__stage__in=["won", "lost"]), then=Value(None)),
             When(escalation__opportunity__isnull=False, then=F("escalation__opportunity__next_action_date")),
             When(escalation__isnull=False, then=F("escalation__next_action_date")),
@@ -247,6 +289,8 @@ def dashboard(request, history=False):
 
     filter_form = DashboardFilterForm(request.GET or None, user=request.user)
     prospects = base_queryset.annotate(outreach_count=Count("outreaches"))
+    if filter_form.is_bound and not filter_form.is_valid() and team_id(request.user):
+        prospects = prospects.none()
     if filter_form.is_valid():
         data = filter_form.cleaned_data
         if data.get("search"):
@@ -295,6 +339,8 @@ def dashboard(request, history=False):
     query_params.pop("page", None)
 
     context = {
+        "direct_reports": (request.user.direct_reports.select_related("user").order_by("user__first_name", "user__email")
+                           if is_sales_manager(request.user) else None),
         "summary": summary,
         "status_counts": status_counts,
         "status_summary": [
@@ -346,8 +392,8 @@ def _get_scoped_import_batch(user, batch_id):
 @login_required
 @require_http_methods(["GET", "POST"])
 def prospect_bulk_import(request):
-    if is_ai_user(request.user):
-        raise PermissionDenied("AI user access is read-only.")
+    if is_ai_user(request.user) or is_sales_manager(request.user) or is_account_executive(request.user):
+        raise PermissionDenied
     form = BulkProspectImportForm(
         request.POST or None,
         request.FILES or None,
@@ -467,6 +513,12 @@ def prospect_update(request, pk):
     )
 
 
+def can_open_handoff(user, prospect):
+    if not is_sales_manager(user):
+        return True
+    return hasattr(prospect, "escalation") and manages_lead(user, prospect.escalation)
+
+
 @login_required
 def prospect_detail(request, pk):
     prospect = get_scoped_prospect(request.user, pk)
@@ -483,6 +535,7 @@ def prospect_detail(request, pk):
             "outreach_form": OutreachForm(prospect=prospect),
             "can_add_outreach": can_edit_prospect and outreaches.count() < 5,
             "can_edit_prospect": can_edit_prospect,
+            "can_open_handoff": can_open_handoff(request.user, prospect),
             "can_claim_prospect": (
                 not is_manager(request.user)
                 and prospect.owner_id is None
@@ -537,6 +590,7 @@ def outreach_add(request, pk):
             "outreach_form": form,
             "can_add_outreach": outreaches.count() < 5,
             "can_edit_prospect": is_manager(request.user) or prospect.owner_id == request.user.id,
+            "can_open_handoff": can_open_handoff(request.user, prospect),
             "can_claim_prospect": False,
             "today": timezone.localdate(),
         },
@@ -547,6 +601,8 @@ def outreach_add(request, pk):
 @login_required
 @require_POST
 def prospect_claim(request, pk):
+    if team_id(request.user):
+        raise PermissionDenied("Ask an administrator to assign this prospect.")
     if is_manager(request.user):
         messages.error(request, "Managers can assign prospects from the edit screen.")
         return redirect("dashboard")
@@ -619,7 +675,7 @@ def user_list(request):
     if not can_view_user_access(request.user):
         raise PermissionDenied("System administration visibility is required.")
     users = (
-        Profile.objects.select_related("user")
+        Profile.objects.select_related("user", "reports_to")
         .prefetch_related("additional_roles")
         .order_by("-user__is_active", "role", "user__first_name", "user__email")
     )
@@ -628,6 +684,7 @@ def user_list(request):
     }
     for key, role in {"interns": Profile.Role.INTERN, "inside_sales": Profile.Role.INSIDE_SALES,
                       "linkedin_outreach": Profile.Role.LINKEDIN_OUTREACH, "executives": Profile.Role.ACCOUNT_EXECUTIVE,
+                      "sales_managers": Profile.Role.SALES_MANAGER,
                       "managers": Profile.Role.MANAGER, "admins": Profile.Role.SYSTEM_ADMIN,
                       "ai_users": Profile.Role.AI_USER}.items():
         counts[key] = users.filter(role_membership_query([role], prefix=""), user__is_active=True).distinct().count()
@@ -695,6 +752,9 @@ def user_delete(request, pk):
     target = get_object_or_404(Profile.objects.select_related("user"), user_id=pk).user
     if target == request.user:
         messages.error(request, "You cannot delete your own account.")
+        return redirect("user_list")
+    if target.direct_reports.exists():
+        messages.error(request, "Reassign direct reports before removing this Sales Manager.")
         return redirect("user_list")
     if (
         target.profile.has_role(Profile.Role.SYSTEM_ADMIN)

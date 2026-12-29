@@ -3,18 +3,32 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
 from django.contrib.auth import get_user_model
-from django.db.models import Q
 from django.utils import timezone
 
 from .forms import DateInput, DateTimeLocalInput
 from .lead_queue import sort_choices
 from .models import Escalation, FounderCAEAssignment, Opportunity, Outreach, Profile, Prospect
-from .permissions import active_role, is_manager, role_membership_query
+from .permissions import (
+    active_role, is_manager, is_sales_manager, role_membership_query, team_id, team_members,
+)
 
 
-def executives():
-    query = role_membership_query([Profile.Role.ACCOUNT_EXECUTIVE]) & Q(is_active=True)
-    return get_user_model().objects.filter(query).distinct().order_by("first_name", "email")
+def people(user=None):
+    manager_id = team_id(user)
+    return team_members(manager_id) if manager_id else get_user_model().objects.all()
+
+
+def executives(user=None):
+    return people(user).filter(
+        role_membership_query(Profile.EXECUTIVE_ROLES), is_active=True,
+    ).distinct().order_by("first_name", "email")
+
+
+def configure_recipient(form, user):
+    form.fields["assigned_to"].queryset = executives(user)
+    if team_id(user):
+        form.initial["assigned_to"] = team_id(user)
+        form.fields["assigned_to"].help_text = "Choose your Sales Manager or a team Account Executive."
 
 
 class ExecutiveChoice(forms.ModelChoiceField):
@@ -100,7 +114,7 @@ class SubmissionForm(StyledForm, forms.ModelForm):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
-        self.fields["assigned_to"].queryset = executives()
+        configure_recipient(self, user)
         self.fields["contact_name"].required = True
         # Legacy channel remains an internal routing field, not the lead's origin.
         self.fields["workstream"].disabled = True
@@ -143,9 +157,9 @@ class HandoffForm(StyledForm, forms.Form):
         help_text="Leave blank when the historical date is unknown. Times use the application time zone.",
     )
 
-    def __init__(self, *args, prospect, historical=False, **kwargs):
+    def __init__(self, *args, prospect, historical=False, user=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["assigned_to"].queryset = executives()
+        configure_recipient(self, user)
         if prospect.workstream != Prospect.Workstream.LINKEDIN_OUTREACH or historical:
             self.fields.pop("response_confirmed")
         if not historical:
@@ -207,7 +221,7 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.initial["version"] = self.instance.version
-        self.status_only = not is_manager(user) and self.instance.approval_status == Escalation.Approval.PENDING
+        self.status_only = not (is_manager(user) or is_sales_manager(user)) and self.instance.approval_status == Escalation.Approval.PENDING
         if self.instance.discovery_at and self.instance.discovery_timezone:
             try:
                 self.initial["discovery_at"] = timezone.localtime(
@@ -221,16 +235,16 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
             for v, l in Escalation.Status.choices
             if v != Escalation.Status.CONVERTED
         ]
-        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
+        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(user), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
         if self.instance.approval_status == Escalation.Approval.APPROVED:
             self.fields["next_action_date"].help_text = (
                 "When reopening, leave both fields blank to schedule a follow-up in seven days."
                 if self.instance.status == Escalation.Status.DROPPED
                 else "Open leads require both a next action and a due date."
             )
-        if is_manager(user):
+        if is_manager(user) or is_sales_manager(user):
             self.fields["assigned_to"] = ExecutiveChoice(
-                queryset=executives(),
+                queryset=executives(user),
                 label="Account Executive",
             )
         else:
@@ -303,8 +317,8 @@ class LeadUpdateForm(StyledForm, forms.ModelForm):
         return data
 
 
-def action_owners():
-    return get_user_model().objects.filter(is_active=True).filter(
+def action_owners(user=None):
+    return people(user).filter(is_active=True).filter(
         role_membership_query([role for role in Profile.Role.values if role != Profile.Role.AI_USER])
     ).distinct().order_by("first_name", "last_name", "email")
 
@@ -369,7 +383,7 @@ class OpportunityForm(StyledForm, forms.ModelForm):
 
     def __init__(self, *args, user, lead, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
+        self.fields["next_action_owner"] = ExecutiveChoice(queryset=action_owners(user), required=False, label="Next-step owner", help_text="Leave blank to use the assigned Account Executive.")
         if self.instance.pk:
             self.fields.pop("decision_note")
             self.initial["version"] = self.instance.version
@@ -381,8 +395,8 @@ class OpportunityForm(StyledForm, forms.ModelForm):
                 for v, l in Opportunity.Stage.choices
                 if v not in {Opportunity.Stage.WON, Opportunity.Stage.LOST}
             ]
-        if is_manager(user):
-            self.fields["assigned_to"].queryset = executives()
+        if is_manager(user) or is_sales_manager(user):
+            self.fields["assigned_to"].queryset = executives(user)
             self.initial["assigned_to"] = lead.assigned_to_id
         else:
             self.fields.pop("assigned_to")
@@ -450,15 +464,14 @@ class CRMFilterForm(forms.Form):
         required=False, widget=DateInput(), label="Expected close through"
     )
 
-    def __init__(self, *args, pipeline=False, browser=False, **kwargs):
+    def __init__(self, *args, pipeline=False, browser=False, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        users = people(user).order_by("first_name", "email")
         for name in ["salesperson", "next_owner"]:
-            self.fields[name].queryset = get_user_model().objects.order_by("first_name", "email")
-        self.fields["assigned_to"].queryset = (
-            get_user_model()
-            .objects.filter(role_membership_query([Profile.Role.ACCOUNT_EXECUTIVE])).distinct()
-            .order_by("first_name", "email")
-        )
+            self.fields[name].queryset = users
+        self.fields["assigned_to"].queryset = users.filter(role_membership_query(Profile.EXECUTIVE_ROLES)).distinct()
+        if team_id(user):
+            self.fields["assigned_to"].empty_label = "All team executives"
         if pipeline or not browser:
             self.fields["status"] = forms.ChoiceField(
                 label="Stage" if pipeline else "Status", required=False,

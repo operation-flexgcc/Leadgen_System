@@ -9,6 +9,7 @@ from .permissions import (
     is_account_executive,
     is_ai_user,
     is_manager,
+    is_sales_manager,
     is_submission_user,
     is_system_admin,
 )
@@ -24,6 +25,8 @@ def current_role(request):
     return {
         "current_user_can_submit_lead": can_submit_lead(request.user),
         "current_user_is_manager": is_manager(request.user),
+        "current_user_is_sales_manager": is_sales_manager(request.user),
+        "current_user_has_team_dashboard": can_view_all_outreach(request.user) or is_sales_manager(request.user),
         "current_user_is_system_admin": is_system_admin(request.user),
         "current_user_is_ai_user": is_ai_user(request.user),
         "current_user_is_read_only": is_ai_user(request.user),

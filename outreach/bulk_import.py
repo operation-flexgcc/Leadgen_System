@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import Prospect, ProspectImportBatch
+from .permissions import team_id
 
 
 EXPECTED_HEADERS = ("Company Name", "Website", "Area")
@@ -191,6 +192,7 @@ def _batch_comment(batch, row_number):
 def import_prospects_from_csv(*, uploaded_file, uploaded_by, workstream, owner):
     parsed_rows, skipped_rows, total_rows = parse_bulk_prospect_csv(uploaded_file)
     source_filename = PurePath(uploaded_file.name or "prospects.csv").name[:255]
+    team_scoped = bool(team_id(uploaded_by))
 
     with transaction.atomic():
         batch = ProspectImportBatch.objects.create(
@@ -227,14 +229,16 @@ def import_prospects_from_csv(*, uploaded_file, uploaded_by, workstream, owner):
                 )
                 duplicate_reason = "Company Name"
             if duplicate is not None:
+                reason = f"Duplicate {duplicate_reason} in the {duplicate.get_workstream_display()} workstream"
+                if not team_scoped:
+                    reason += f"; prospect #{duplicate.pk} is {duplicate.company_name}"
                 skipped_rows.append(
                     _skipped_row(
                         row.row_number,
                         row.company_name,
                         row.website,
                         row.area,
-                        f"Duplicate {duplicate_reason} in the {duplicate.get_workstream_display()} "
-                        f"workstream; prospect #{duplicate.pk} is {duplicate.company_name}.",
+                        reason + ".",
                     )
                 )
                 continue

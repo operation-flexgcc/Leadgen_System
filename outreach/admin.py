@@ -13,7 +13,9 @@ from .models import (
 
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
-    list_display = ("user", "role")
+    list_display = ("user", "role", "reports_to")
+    # Reporting changes go through the System Admin's validated Users form.
+    readonly_fields = ("reports_to",)
     list_filter = ("role",)
     search_fields = ("user__email", "user__first_name", "user__last_name")
 
